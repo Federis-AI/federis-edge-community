@@ -1,12 +1,12 @@
 # Integrate Federis Edge in your app
 
-The runtime-independent SDK is source-available under PolyForm Small Business 1.0.0 with additional personal/developer permissions. Nonqualifying enterprise use requires separate commercial rights; no runtime license key or mandatory backend is required. This is the private `0.1.0-preview.5` candidate: the steps below use the exact extracted distribution, not an unpublished Maven Central coordinate or public tag. License review and publication holds still apply. See [third-party versions and notices](../third-party/README.md).
+The runtime-independent SDK is source-available under PolyForm Small Business 1.0.0 with additional personal and developer permissions. Uses outside these grants require separate commercial rights. Build Android from the tagged source and use the exact tag for Swift Package Manager. [Developer Preview source](https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0-preview.5) · [Third-party notices](../third-party/README.md)
 
 ## Android: two dependencies to get started
 
 Use JDK 17, Gradle 8.14.3, Kotlin 2.4.0, compile SDK 36 and min SDK 26 in the tested configuration. Kotlin 2.4 requires compatible D8/R8 (at least R8 9.1.29); the included starter uses AGP 8.13.0 with R8 9.5.23. See [Android's Kotlin compatibility table](https://developer.android.com/build/kotlin-support).
 
-1. Extract the Android distribution ZIP into `vendor/federis-edge/` in your app project, keeping its Maven metadata and `third-party/` directory intact.
+1. From the tagged source, run `./gradlew -PfederisDeveloperPreview=true bundleSdk` in `packages/android`. Copy `packages/android/build/developer-preview-5/sdk-bundle/maven/` into `vendor/federis-edge/maven/` in your app project. Keep the Maven metadata and the source release's `third-party/` notices with the integration.
 2. In the root `settings.gradle.kts`, add the local repository to your existing dependency resolution configuration. Keep plugin repositories in `pluginManagement` separate.
 
 ```kotlin
@@ -113,7 +113,7 @@ let package = Package(
 )
 ```
 
-Once a Git tag is separately approved and published, use an exact tag or commit from that repository instead of a local path; no public tag is asserted here. See [Xcode package integration](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app). The Apple privacy-manifest review remains a release gate; passing the source build does not establish App Store compliance.
+For a remote package, add `https://github.com/Federis-AI/federis-edge-community.git` in Xcode, select the exact version `0.1.0-preview.5` and add the `FederisEdge` product. Review your app's privacy manifest and App Store requirements before distribution. [Xcode package integration](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app)
 
 ## Bringing your own model runtime or cloud provider
 
