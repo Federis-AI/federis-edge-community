@@ -20,7 +20,7 @@
     ".gitattributes": "cd5feef90447bea7790e0cf56d4de3fdd5c79c5692632bd534ce6f774e0ee718",
     ".github/CODEOWNERS": "a9cff24069f52f3d3424609706d6b2d20b8515f5950b25a60eed5f212ff23225",
     ".github/ISSUE_TEMPLATE/bug_report.yml": "0137e9596ab2ee01ae4e0ab5d322966e04a97a479bfc2c4d8b1317ca393936b4",
-    ".github/ISSUE_TEMPLATE/config.yml": "1f103c6a9dd07cd13a9a6f17ace6b813f47747eb9cb7e00488cb2073caaf91bb",
+    ".github/ISSUE_TEMPLATE/config.yml": "eeca190724e8effb0ebff40c2389c33893e63cbcec4b303227a66d026e0c2666",
     ".github/ISSUE_TEMPLATE/feature_request.yml": "0ea5d2addcc404758e44bae318bfcf9f3c1f3bb81ee5de2105fb6ac17959a5ac",
     ".github/PULL_REQUEST_TEMPLATE.md": "4b09c161047d93b9edc2cc695dd88842b87ad7d0fe360daddfe9396e16af0fe2",
     ".github/dependabot.yml": "0a61447ca52cbcb7cef2e3f3b438a633ede7b7aa665bd426ed7db5c087498261",
