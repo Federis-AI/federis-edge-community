@@ -1,0 +1,9 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+rootProject.name = "FederisEdgeAndroid"
+include(":core", ":platform", ":cloud", ":checks")
+
+include(":catalog", ":rag", ":vector")
+check(providers.gradleProperty("federisApacheAlpha").orNull != "true" && providers.gradleProperty("federisCommunityAlpha").orNull != "true") { "Historical alpha candidates are retired; use -PfederisDeveloperPreview=true." }
+include(":assistant", ":assistant-checks")
+if (providers.gradleProperty("federisDeveloperPreview").orNull != "true") include(":litert")

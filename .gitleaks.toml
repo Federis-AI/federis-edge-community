@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+# Only the independently validated SHA-256 values in the generated manifest.
+[[allowlists]]
+description = "Verified source manifest SHA-256 values are not credentials"
+condition = "AND"
+paths = ['''(?:^|/)preview-source-manifest\.json$''']
+regexes = ['''^[0-9a-f]{64}$''']

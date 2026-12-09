@@ -1,0 +1,86 @@
+name: Combined Developer Preview verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: preview-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contribution:
+    name: Preview contribution gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify author DCO sign-offs for pull requests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+        run: |
+          python3 scripts/verify_dco.py --self-test
+          if [ "$EVENT_NAME" = pull_request ]; then
+            case "$ASSOCIATION" in OWNER|MEMBER|COLLABORATOR) ;; *) echo 'External submissions held pending approved inbound commercial relicensing rights'; exit 1;; esac
+            python3 scripts/verify_dco.py "$BASE" "$HEAD"
+          fi
+  hygiene:
+    name: Preview source and secrets
+    needs: contribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 scripts/verify_preview_source.py
+      - run: bash scripts/scan_preview_source.sh
+      - run: python3 scripts/check_preview_advisories.py
+  android:
+    name: Preview Android verification
+    needs: hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify and build seven runtime-independent modules
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          cd packages/android
+          ./gradlew -PfederisDeveloperPreview=true verifySdk --console=plain
+  swift:
+    name: Preview Swift and iOS verification
+    needs: hygiene
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build root Swift package and regression fixtures
+        run: |
+          xcodebuild -version
+          test "$(xcodebuild -version | tail -1)" = "Build version 27B52"
+          swift --version
+          swift package dump-package | python3 -c 'import json,sys; assert json.load(sys.stdin)["dependencies"] == []'
+          swift run FederisEdgeTests tests/fixtures/governance.tsv
+          swift build -c release
+      - name: Verify native iOS simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]; print(next(d["udid"] for d in devices if d.get("isAvailable") and d["name"] == "iPhone 18 Pro"))')
+          bash scripts/verify_ios_simulator.sh "$device"
+          bash scripts/verify_ios_native_storage_host.sh "$device"

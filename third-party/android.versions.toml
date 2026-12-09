@@ -1,0 +1,27 @@
+[versions]
+edge = "0.1.0-preview.5"
+kotlin = "2.4.0"
+coroutines = "1.10.2"
+annotations = "23.0.0"
+gson = "2.14.0"
+errorProne = "2.48.0"
+
+[libraries]
+edge-core = { module = "com.federis.edge:core", version.ref = "edge" }
+edge-platform = { module = "com.federis.edge:platform", version.ref = "edge" }
+edge-cloud = { module = "com.federis.edge:cloud", version.ref = "edge" }
+edge-catalog = { module = "com.federis.edge:catalog", version.ref = "edge" }
+edge-rag = { module = "com.federis.edge:rag", version.ref = "edge" }
+edge-vector = { module = "com.federis.edge:vector", version.ref = "edge" }
+edge-assistant = { module = "com.federis.edge:assistant", version.ref = "edge" }
+kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-jvm = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm", version.ref = "coroutines" }
+coroutines-bom = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-bom", version.ref = "coroutines" }
+jetbrains-annotations = { module = "org.jetbrains:annotations", version.ref = "annotations" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+errorprone-annotations = { module = "com.google.errorprone:error_prone_annotations", version.ref = "errorProne" }
+
+[bundles]
+edge-all = ["edge-core", "edge-platform", "edge-cloud", "edge-catalog", "edge-rag", "edge-vector", "edge-assistant"]
+edge-minimal = ["edge-platform", "edge-assistant"]

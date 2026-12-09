@@ -1,0 +1,176 @@
+package com.federis.edge.android
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.os.Bundle
+import com.federis.edge.*
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineDispatcher
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import kotlin.coroutines.CoroutineContext
+import java.io.File
+import java.security.KeyStore
+import java.util.UUID
+
+/** Native instrumentation without an additional test framework. Run on a dedicated test device. */
+class PlatformChecks : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    override fun onStart() {
+        val namespace = "checks-${System.currentTimeMillis()}"
+        val signedNamespace = "$namespace-signed"
+        var count = 0
+        var resultCode = Activity.RESULT_CANCELED
+        var report = "FAIL: native secure-storage checks\n"
+        try {
+            runBlocking {
+                val stores = AndroidSecureStores(targetContext, namespace)
+                val event = AuditEvent(UUID.randomUUID(), 1, "runtime", "model", "terminal", "ALLOWED", System.currentTimeMillis(), 0)
+                val audit = stores.auditStore()
+                audit.append(event)
+                check(AndroidSecureStores(targetContext, namespace).auditStore().export(true) == listOf(event))
+                count++; progress("Keystore encrypted audit reopen", count)
+                val file = File(targetContext.noBackupFilesDir, "federis-edge/$namespace.audit")
+                check(!file.readBytes().toString(Charsets.UTF_8).contains("runtime"))
+                count++; progress("Ciphertext excludes plaintext metadata", count)
+                try { audit.export(false); error("Consent bypass") } catch (e: EdgeException) { check(e.reason == Reason.POLICY_DENIED) }
+                count++; progress("Explicit export consent", count)
+                check(audit.pruneBefore(event.timestampMillis + 1, true) == 1 && audit.export(true).isEmpty())
+                count++; progress("Durable explicit retention", count)
+                val tiny = EncryptedAuditStore(stores.encryptedState("tiny"), maxEvents = 1)
+                tiny.append(event)
+                try { tiny.append(event); error("Queue overflow") } catch (e: EdgeException) { check(e.reason == Reason.AUDIT_UNAVAILABLE) }
+                count++; progress("Full audit queue fails closed", count)
+                audit.append(event)
+                val bytes = file.readBytes(); bytes[15] = (bytes[15].toInt() xor 1).toByte(); file.writeBytes(bytes)
+                try { audit.export(true); error("Tamper accepted") } catch (e: EdgeException) { check(e.reason == Reason.AUDIT_UNAVAILABLE) }
+                count++; progress("Ciphertext tamper rejected", count)
+                val state = stores.encryptedState("state")
+                state.transaction { byteArrayOf(1, 2, 3) to Unit }
+                check(stores.encryptedState("state").transaction { it to it?.toList() } == listOf<Byte>(1, 2, 3))
+                count++; progress("Protected state atomic reopen", count)
+                val linkDirectory = java.nio.file.Files.createTempDirectory(targetContext.noBackupFilesDir.toPath(), "edge-links")
+                val untouched = linkDirectory.resolve("untouched")
+                java.nio.file.Files.write(untouched, byteArrayOf(7))
+                for (suffix in listOf("", ".new", ".bak", ".lock")) {
+                    val link = linkDirectory.resolve("state$suffix")
+                    java.nio.file.Files.createSymbolicLink(link, untouched)
+                    try {
+                        val result = runCatching {
+                            AndroidAtomicBlobStore(linkDirectory.toFile(), "state").transaction<Unit> { error("Linked storage accepted") }
+                        }
+                        check(result.exceptionOrNull() is java.io.IOException)
+                        check(java.nio.file.Files.readAllBytes(untouched).contentEquals(byteArrayOf(7)))
+                    } finally {
+                        java.nio.file.Files.delete(link)
+                    }
+                }
+                count++; progress("Linked state, sidecar and lock files rejected", count)
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("federis-edge.$namespace.state") }
+                try { stores.encryptedState("state").transaction { it to Unit }; error("Lost key accepted") } catch (_: javax.crypto.AEADBadTagException) { }
+                count++; progress("Key replacement fails closed", count)
+                audit.close(); tiny.close()
+                val route = Route("local", "runtime", "model", ProviderKind.LOCAL)
+                val relaxed = AndroidResourceBudget(minHeapHeadroomBytes = 0, minSystemAvailableBytes = 0,
+                    maxHeapUsedPercent = 100.0, maxProcessCpuPercent = 100.0, maxThermalStatus = 6, minBatteryPercent = 0)
+                val ui = object : CoroutineDispatcher() {
+                    private val handler = Handler(Looper.getMainLooper())
+                    override fun dispatch(context: CoroutineContext, block: Runnable) { check(handler.post(block)) }
+                }
+                withContext(ui) {
+                    check(Looper.myLooper() == Looper.getMainLooper())
+                    val observed = AndroidRuntimeResourceProbe(targetContext, relaxed).pressure()
+                    check(observed.heapHeadroomBytes >= 0 && observed.systemAvailableBytes >= 0 && observed.processCpuPercent in 0.0..100.0)
+                    check(Looper.myLooper() == Looper.getMainLooper())
+                }
+                count++; progress("Main-safe public memory CPU and thermal observations", count)
+                try { AndroidRuntimeResourceProbe(targetContext, relaxed.copy(minHeapHeadroomBytes = Long.MAX_VALUE)).checkRuntimeResources(route, Limits()); error("Memory pressure accepted") }
+                catch (e: EdgeException) { check(e.reason == Reason.RESOURCE_LIMIT) }
+                count++; progress("Memory floor rejects unsafe admission", count)
+                val gpuBudget = relaxed.copy(maxGpuPercent = 75.0)
+                try { AndroidRuntimeResourceProbe(targetContext, gpuBudget).checkRuntimeResources(route, Limits()); error("Unknown GPU accepted") }
+                catch (e: EdgeException) { check(e.reason == Reason.RESOURCE_LIMIT) }
+                count++; progress("Required GPU telemetry fails closed when absent", count)
+                val stale = AcceleratorTelemetry { AcceleratorUsage(0.0, null, SystemClock.elapsedRealtime() - 10_000) }
+                try { AndroidRuntimeResourceProbe(targetContext, gpuBudget, stale).checkRuntimeResources(route, Limits()); error("Stale GPU accepted") }
+                catch (e: EdgeException) { check(e.reason == Reason.RESOURCE_LIMIT) }
+                count++; progress("Stale accelerator telemetry rejected", count)
+                val overloaded = AcceleratorTelemetry { AcceleratorUsage(null, 99.0, SystemClock.elapsedRealtime()) }
+                try { AndroidRuntimeResourceProbe(targetContext, relaxed.copy(maxNpuPercent = 75.0), overloaded).checkRuntimeResources(route, Limits()); error("NPU pressure accepted") }
+                catch (e: EdgeException) { check(e.reason == Reason.RESOURCE_LIMIT) }
+                count++; progress("NPU budget enforces host telemetry", count)
+                val accelerator=AndroidAcceleratorDiagnostics.inspect(targetContext)
+                check(accelerator.glesVersion > 0 && accelerator.cpuFeatures.none(String::isBlank))
+                count++; progress("Device accelerator declarations: GLES ${accelerator.glesVersion.toString(16)}, Vulkan ${accelerator.vulkanVersion}, compute=${accelerator.vulkanComputeAdvertised}",count)
+                try { AndroidAcceleratorDiagnostics.requireGpuAdmission(AndroidRuntimeResourceProbe(targetContext,relaxed),route,Limits()); error("GPU without telemetry accepted") } catch(e:EdgeException) { check(e.reason==Reason.RESOURCE_LIMIT) }
+                try { AndroidAcceleratorDiagnostics.requireNpuAdmission(AndroidRuntimeResourceProbe(targetContext,relaxed),route,Limits()); error("NPU without telemetry accepted") } catch(e:EdgeException) { check(e.reason==Reason.RESOURCE_LIMIT) }
+                count++; progress("GPU/NPU admission denies missing actual telemetry",count)
+                val headroom=AndroidGpuHeadroom.observe(targetContext)
+                check(headroom.observedAtElapsedMillis in 0..SystemClock.elapsedRealtime())
+                if(headroom.availability==GpuHeadroomAvailability.AVAILABLE) check(checkNotNull(headroom.headroomPercent) in 0.0..100.0 && headroom.minimumPollingIntervalMillis!!>0) else check(headroom.headroomPercent==null)
+                // Capacity headroom (even if available) never supplies utilization or bypasses this admission gate.
+                try { AndroidAcceleratorDiagnostics.requireGpuAdmission(AndroidRuntimeResourceProbe(targetContext,relaxed),route,Limits()); error("Headroom used as utilization") } catch(e:EdgeException) { check(e.reason==Reason.RESOURCE_LIMIT) }
+                count++; progress("Public GPU headroom diagnostic ${headroom.availability}, utilization admission remains denied",count)
+                if(accelerator.glesComputeAdvertised) { val renderer=GpuComputeFixture.execute(); count++; progress("Actual isolated GLES compute fixture on $renderer",count) }
+                try { AndroidRuntimeResourceProbe(targetContext, relaxed).checkModelLoad(Long.MAX_VALUE); error("Unbounded model allocation accepted") }
+                catch (e: EdgeException) { check(e.reason == Reason.RESOURCE_LIMIT) }
+                count++; progress("Model working-set estimate reserves system headroom", count)
+
+                val routeForExport = Route("local", "runtime", "model", ProviderKind.LOCAL)
+                val feature = LocalFeature(routeForExport, "demo", "public")
+                val authority = java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+                val now = System.currentTimeMillis()
+                val policy = Policy(1, now, now + 60_000, listOf(routeForExport), setOf("demo"), setOf("public"), listOf("input"), listOf("output"), minimumAssurance = Assurance.APP_ASSERTED)
+                val bundle = PolicyAuthoring.signPolicy(policy, "authority") { bytes ->
+                    java.security.Signature.getInstance("SHA256withECDSA").apply { initSign(authority.private); update(bytes) }.sign()
+                }
+                val sdk = AndroidFederisEdge.initializeLocal(targetContext, signedNamespace, feature, SignedPolicyBundleCodec.encode(bundle),
+                    mapOf("authority" to authority.public), LocalRuntime { _, _, sink -> sink.append("ok"); 1 },
+                    mapOf("input" to LiteralBlockGuard("input", listOf("blocked")), "output" to LiteralBlockGuard("output", listOf("blocked"))),
+                    ContextResolver { TrustedContext(Assurance.APP_ASSERTED, setOf("demo"), setOf("public")) })
+                try {
+                    check(sdk.generate(feature.request("hello")) is Completion.Approved)
+                    count++; progress("Single-feature offline initializer", count)
+                    val enrolled = AndroidAuditSigningKeys.provision(targetContext, signedNamespace)
+                    check(AndroidAuditSigningKeys.provision(targetContext, signedNamespace).encoded.contentEquals(enrolled.encoded))
+                    val keyAlias = "federis-edge-audit-signing.$signedNamespace"
+                    val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    check(keyStore.getKey(keyAlias, null).encoded == null)
+                    count++; progress("Keystore audit key explicit provisioning and reopening", count)
+                    val challenge = ByteArray(32) { it.toByte() }
+                    val signer = AndroidAuditSigningKeys.signer(targetContext, signedNamespace, enrolled)
+                    val encoded = sdk.exportSignedAudit(true, "native-check", challenge, enrolled, signer)
+                    check(AuditExportVerifier.verify(encoded, "native-check", challenge, enrolled).events == sdk.exportAudit(true))
+                    count++; progress("Independently verified signed audit snapshot", count)
+                    try { sdk.exportSignedAudit(true, "native-check", challenge, authority.public, AndroidAuditSigningKeys.signer(targetContext, signedNamespace, authority.public)); error("Wrong key accepted") }
+                    catch (e: EdgeException) { check(e.reason == Reason.AUDIT_UNAVAILABLE) }
+                    keyStore.deleteEntry(keyAlias)
+                    try { sdk.exportSignedAudit(true, "native-check", challenge, enrolled, signer); error("Missing key regenerated") }
+                    catch (e: EdgeException) { check(e.reason == Reason.AUDIT_UNAVAILABLE) }
+                    check(!keyStore.containsAlias(keyAlias) && AuditExportVerifier.verify(encoded, "native-check", challenge, enrolled).events.size == 2)
+                    count++; progress("Wrong or lost signing key denies without implicit re-enrollment", count)
+                } finally { sdk.close() }
+            }
+            resultCode = Activity.RESULT_OK
+            report = "PASS: $count native Android secure-storage checks\n"
+        } catch (_: Exception) {
+            report = "FAIL: native secure-storage check after $count successes\n"
+        } finally {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            for (name in listOf("audit", "tiny", "state")) {
+                store.deleteEntry("federis-edge.$namespace.$name")
+                val directory = File(targetContext.noBackupFilesDir, "federis-edge")
+                directory.listFiles()?.filter { it.name.startsWith("$namespace.$name") }?.forEach { it.delete() }
+            }
+            store.deleteEntry("federis-edge-audit-signing.$signedNamespace")
+            for (name in listOf("audit", "policy")) store.deleteEntry("federis-edge.$signedNamespace.$name")
+            File(targetContext.noBackupFilesDir, "federis-edge").listFiles()?.filter { it.name.startsWith("$signedNamespace.") }?.forEach { it.delete() }
+        }
+        finish(resultCode, Bundle().apply { putString("stream", report) })
+    }
+    private fun progress(name: String, count: Int) {
+        sendStatus(0, Bundle().apply { putString("stream", "PASS $name\n"); putInt("current", count) })
+    }
+}

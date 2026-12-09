@@ -1,0 +1,11 @@
+case	prompt	purpose	classification	inputAllowed	outputAllowed	inputBytes	outputBytes	expected	providerCalls
+allowed	hello	demo	public	true	true	16	16	ALLOWED	1
+purpose-denied	hello	unknown	public	true	true	16	16	POLICY_DENIED	0
+classification-denied	hello	demo	secret	true	true	16	16	POLICY_DENIED	0
+input-blocked	hello	demo	public	false	true	16	16	GUARD_BLOCKED	0
+output-blocked	hello	demo	public	true	false	16	16	GUARD_BLOCKED	1
+input-byte-limit	hello	demo	public	true	true	4	16	RESOURCE_LIMIT	0
+unicode-byte-limit	é	demo	public	true	true	1	16	RESOURCE_LIMIT	0
+output-byte-limit	hello	demo	public	true	true	16	1	RESOURCE_LIMIT	1
+exact-byte-bounds	hello	demo	public	true	true	5	8	ALLOWED	1
+empty-input		demo	public	true	true	16	16	ALLOWED	1

@@ -1,0 +1,39 @@
+# Credentials and local state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+local.properties
+# Build/cache artifacts
+.DS_Store
+__pycache__/
+*.pyc
+.gradle/
+build/
+DerivedData/
+.swiftpm/
+# Host-provisioned models and audit data
+models/
+*.gguf
+*.safetensors
+*.tflite
+*.onnx
+*.sqlite*
+*.audit.jsonl
+
+# Swift development artifacts
+.build/
+.swiftpm/
+
+# Android build and machine-local SDK paths
+.gradle/
+.kotlin/
+build/
+local.properties
+
+# Additional credential containers
+*.p12
+*.pfx
+*.jks

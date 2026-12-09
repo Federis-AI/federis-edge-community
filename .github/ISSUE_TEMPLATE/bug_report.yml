@@ -1,0 +1,25 @@
+name: Bug report
+description: Non-sensitive reproducible behavior in the Developer Preview
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Do not include security vulnerability details, personal data, prompts, keys or licensed weights. See SECURITY.md for confidential reporting.
+  - type: input
+    id: version
+    attributes:
+      label: SDK version and platform
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal synthetic reproduction
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

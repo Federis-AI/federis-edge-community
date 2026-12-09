@@ -1,0 +1,54 @@
+import Foundation
+import SwiftUI
+import Security
+import FederisEdge
+import Darwin
+
+/// Simulator-only independent app consumer. Uses only synthetic data and a unique private test namespace.
+@main struct NativeStorageHost: App {
+    var body: some Scene { WindowGroup { NativeStorageView() } }
+}
+private struct NativeStorageView: View {
+    @State private var status = "Running native storage acceptance…"
+    var body: some View { Text(status).padding().task { await run() } }
+    @MainActor private func run() async {
+        guard let index = CommandLine.arguments.firstIndex(of: "--run-id"), index + 1 < CommandLine.arguments.count,
+              let runID = UUID(uuidString: CommandLine.arguments[index + 1]) else { status = "Missing run ID"; return }
+        var checks: [String] = []
+        let namespace = "fixture", app = "test-\(runID.uuidString)"
+        let manager = FileManager.default
+        do {
+            let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let dir = support.appendingPathComponent(app, isDirectory: true)
+            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.federis.edge.\(app)", kSecAttrAccount as String: namespace]
+            defer {
+                SecItemDelete(query as CFDictionary)
+                for name in ["policy-\(namespace)", "audit-\(namespace)", "policy-\(namespace).lock", "audit-\(namespace).lock"] { _ = unlink(dir.appendingPathComponent(name).path) }
+                _ = rmdir(dir.path)
+            }
+            let vault = try AppleKeychainVault(applicationNamespace: app)
+            guard try await vault.existingKey(namespace: namespace) == nil else { throw EdgeError.auditUnavailable }; checks.append("fresh-key-absent")
+            let stores = try await PlatformSecureStores.enroll(directory: dir, namespace: namespace, vault: vault)
+            guard let key = try await vault.existingKey(namespace: namespace), key.count == 64 else { throw EdgeError.auditUnavailable }; checks.append("keychain-enrollment")
+            let other = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault)
+            guard try await vault.existingKey(namespace: namespace) == key else { throw EdgeError.auditUnavailable }; checks.append("same-key-reopen")
+            let excluded = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+            guard excluded == true else { throw EdgeError.auditUnavailable }; checks.append("backup-exclusion-resource-value")
+            let event = AuditEvent(requestID: UUID(), policyVersion: 1, provider: "fake", model: "fixture", stage: "terminal", reason: "allowed", elapsedMilliseconds: 1, timestampMillis: 1)
+            try await stores.audit.append(event)
+            let events = try await other.audit.export(consent: true)
+            guard events.count == 1, events[0].requestID == event.requestID else { throw EdgeError.auditUnavailable }; checks.append("encrypted-audit-reopen")
+            guard SecItemDelete(query as CFDictionary) == errSecSuccess else { throw EdgeError.auditUnavailable }
+            do { _ = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault); throw EdgeError.configInvalid }
+            catch let error as EdgeError where error == .auditUnavailable { checks.append("missing-key-open-denied") }
+            do { _ = try await PlatformSecureStores.enroll(directory: dir, namespace: namespace, vault: vault); throw EdgeError.configInvalid }
+            catch let error as EdgeError where error == .auditUnavailable { checks.append("missing-key-over-ciphertext-denied") }
+            status = "PASS: \(checks.count) native storage checks"
+        } catch { status = "FAIL: native storage \(error is EdgeError ? String(describing: error) : "platform error")" }
+        do {
+            let documents = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let result = ["runID": runID.uuidString, "status": status, "checks": checks] as [String: Any]
+            try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: documents.appendingPathComponent("result-\(runID.uuidString).json"), options: .atomic)
+        } catch { status = "FAIL: cannot write local test result" }
+    }
+}
