@@ -1,4 +1,13 @@
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal {
+            // The verification metadata pins this Kotlin JVM marker from Maven Central.
+            content { excludeModule("org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin.jvm.gradle.plugin") }
+        }
+    }
+}
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
 rootProject.name = "FederisEdgeAndroid"
 include(":core", ":platform", ":cloud", ":checks")

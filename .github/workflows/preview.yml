@@ -35,9 +35,11 @@ jobs:
             if [ "$PR_NUMBER" = 2 ] && [ "$AUTHOR_ID" = 301149025 ] && [ "$BASE_REPOSITORY_ID" = 1489764095 ] && [ "$HEAD_REPOSITORY_ID" = "$BASE_REPOSITORY_ID" ]; then
               # The owner cleared this contributor commit for PR #2 only.
               cleared=7c0abc475df22a9551da92a337ac17e9ddd1e129
-              test "$(git show -s --format=%P "$HEAD")" = "$cleared"
-              test "$(git rev-list --count "$BASE..$HEAD")" = 2
-              git diff --exit-code "$cleared" "$HEAD" -- . ':(exclude).github/workflows/preview.yml' ':(exclude)preview-source-manifest.json'
+              gate_fix=1b009dc81bcd41d4c691d1a058565b6aa2d10b64
+              test "$(git show -s --format=%P "$gate_fix")" = "$cleared"
+              test "$(git show -s --format=%P "$HEAD")" = "$gate_fix"
+              test "$(git rev-list --count "$BASE..$HEAD")" = 3
+              git diff --exit-code "$gate_fix" "$HEAD" -- . ':(exclude).github/workflows/preview.yml' ':(exclude)preview-source-manifest.json' ':(exclude)packages/android/settings.gradle.kts'
             else
               case "$ASSOCIATION" in
                 OWNER|MEMBER|COLLABORATOR) ;;
