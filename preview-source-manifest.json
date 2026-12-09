@@ -24,7 +24,7 @@
     ".github/ISSUE_TEMPLATE/feature_request.yml": "0ea5d2addcc404758e44bae318bfcf9f3c1f3bb81ee5de2105fb6ac17959a5ac",
     ".github/PULL_REQUEST_TEMPLATE.md": "4b09c161047d93b9edc2cc695dd88842b87ad7d0fe360daddfe9396e16af0fe2",
     ".github/dependabot.yml": "0a61447ca52cbcb7cef2e3f3b438a633ede7b7aa665bd426ed7db5c087498261",
-    ".github/workflows/preview.yml": "e71d0348dd8709b22d3528f2f7fcf1fc425058ae8054cb32af182bec07be797f",
+    ".github/workflows/preview.yml": "5800081068e8fd9ada32e2187d79ba90c27631c148137389c4ec9a0baf97adf9",
     ".gitignore": "6a5e830c62252577a4ebf12b688085e3382abb745cf224cf7c7bb75304b679ee",
     ".gitleaks.toml": "c1b965853a6139a5b45d0d4b89905a466d3575893a1e65019d782a6fcd69e2f4",
     "ADDITIONAL_PERMISSIONS.md": "5e2acdea6e143a965ae2dacb25e4fe50454f62ad68697fa37d1564075f148836",
