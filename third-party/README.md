@@ -6,7 +6,7 @@ Federis Edge first-party code uses PolyForm Small Business with additional perso
 
 | Coordinate | Version | Declared license / review status |
 | --- | --- | --- |
-| `org.jetbrains.kotlin:kotlin-stdlib` | 2.4.0 | Apache-2.0 declared; includes BSD-3-Clause and BSL-1.0 components. **Exact reviewed BSL component exception approved 3 December 2026**. [Attribution](kotlin-stdlib-NOTICE.md) |
+| `org.jetbrains.kotlin:kotlin-stdlib` | 2.4.0 | Apache-2.0 declared; includes BSD-3-Clause and BSL-1.0 components. The BSL-1.0 review covers only the components in this exact JAR. [Attribution](kotlin-stdlib-NOTICE.md) |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` | 1.10.2 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/LICENSE.txt); selects JVM variant |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm` | 1.10.2 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/LICENSE.txt) |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-bom` | 1.10.2 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/LICENSE.txt); metadata |
@@ -14,12 +14,12 @@ Federis Edge first-party code uses PolyForm Small Business with additional perso
 | `com.google.code.gson:gson` | 2.14.0 | [Apache-2.0](https://github.com/google/gson/blob/gson-parent-2.14.0/LICENSE) |
 | `com.google.errorprone:error_prone_annotations` | 2.48.0 | [Apache-2.0](https://github.com/google/error-prone/blob/v2.48.0/COPYING) |
 
-See [Apache-2.0.txt](Apache-2.0.txt), [BSD-3-Clause-ThreeTenBP.txt](BSD-3-Clause-ThreeTenBP.txt) and [BSL-1.0.txt](BSL-1.0.txt). These notices document the reviewed artifacts, not blanket approval of other releases or optional runtimes. Keep applicable upstream notices when redistributing a host application. The project policy remains Apache-2.0/MIT/BSD only unless an exact exception is explicitly authorized. The narrow owner approval applies only to the pinned Kotlin JVM JAR and reviewed functions; see attribution. No blanket authorization.
+See [Apache-2.0.txt](Apache-2.0.txt), [BSD-3-Clause-ThreeTenBP.txt](BSD-3-Clause-ThreeTenBP.txt) and [BSL-1.0.txt](BSL-1.0.txt). These notices document the reviewed artifacts, not blanket approval of other releases or optional runtimes. Keep applicable upstream notices when redistributing a host application. The BSL-1.0 review covers only the pinned Kotlin JVM JAR and the functions listed in the attribution.
 
 ## Build tools and platform APIs
 
 - Official Gradle wrapper 8.14.3, Apache-2.0, [checksum](https://gradle.org/release-checksums/); its JAR retains the embedded license and the original launcher script headers. The general Gradle distribution is downloaded separately.
-- Kotlin Gradle plugin 2.4.0, Android Gradle Plugin 8.13.0, R8 9.5.23 for the tested starter, JDK 17, Android SDK 36. These are separately obtained development tools, not runtime packages distributed inside Federis Edge. [Kotlin compatibility](https://developer.android.com/build/kotlin-support).
+- Kotlin Gradle plugin 2.4.0, Android Gradle Plugin 8.13.0, R8 9.5.23 in the tested configuration, JDK 17, Android SDK 36. These are separately obtained development tools, not runtime packages distributed inside Federis Edge. [Kotlin compatibility](https://developer.android.com/build/kotlin-support).
 - Swift 6 / Xcode; iOS 16+ and macOS 13+ declared deployment targets. Foundation, Security, CryptoKit and Darwin are system APIs, not vendored frameworks. Use platform tools under their own applicable terms. No Apple or Android SDK binaries are included.
 
 ## How to integrate

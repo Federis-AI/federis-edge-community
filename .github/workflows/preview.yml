@@ -25,10 +25,23 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_REPOSITORY_ID: ${{ github.event.pull_request.head.repo.id }}
+          BASE_REPOSITORY_ID: ${{ github.event.pull_request.base.repo.id }}
         run: |
           python3 scripts/verify_dco.py --self-test
           if [ "$EVENT_NAME" = pull_request ]; then
-            case "$ASSOCIATION" in OWNER|MEMBER|COLLABORATOR) ;; *) echo 'External submissions held pending approved inbound commercial relicensing rights'; exit 1;; esac
+            case "$ASSOCIATION" in
+              OWNER|MEMBER|COLLABORATOR) ;;
+              CONTRIBUTOR)
+                # GitHub may label the repository admin as CONTRIBUTOR when org membership is private.
+                if [ "$AUTHOR_ID" != 769474 ] || [ -z "$BASE_REPOSITORY_ID" ] || [ "$HEAD_REPOSITORY_ID" != "$BASE_REPOSITORY_ID" ]; then
+                  echo 'External submissions held pending approved inbound commercial relicensing rights'
+                  exit 1
+                fi
+                ;;
+              *) echo 'External submissions held pending approved inbound commercial relicensing rights'; exit 1;;
+            esac
             python3 scripts/verify_dco.py "$BASE" "$HEAD"
           fi
   hygiene:
