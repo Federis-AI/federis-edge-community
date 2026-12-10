@@ -23,7 +23,7 @@ def main():
     meta = json.loads((ROOT / MANIFEST).read_text())
     assert set(meta) == {"format", "version", "license", "releaseStatus", "platforms", "modules", "files"}, "Unexpected manifest metadata"
     assert meta["format"] == 1 and meta["license"] == "PolyForm-Small-Business-1.0.0"
-    assert meta["version"] == "0.1.0-preview.5" and meta["releaseStatus"] == "private-review-only"
+    assert meta["version"] == "0.1.0-preview.5" and meta["releaseStatus"] == "public-source"
     assert meta["platforms"] == ["android", "swift-ios"]
     assert meta["modules"] == ["core", "platform", "cloud", "catalog", "rag", "vector", "assistant"]
     declared = meta["files"]
