@@ -9,6 +9,8 @@ check(providers.gradleProperty("federisApacheAlpha").orNull != "true" && provide
 val developerPreview = providers.gradleProperty("federisDeveloperPreview").orNull == "true"
 val modules = listOf("core", "platform", "cloud", "catalog", "rag", "vector", "assistant") +
     if (developerPreview) emptyList() else listOf("litert")
+// Opt-in only: Google ML Kit terms apply separately; excluded from the API baseline and default bundle.
+val geminiNano = providers.gradleProperty("federisGeminiNano").orNull == "true"
 if (developerPreview) {
     layout.buildDirectory.set(layout.projectDirectory.dir("build/developer-preview-5"))
 }
@@ -100,6 +102,7 @@ tasks.register("verifySdk") {
     dependsOn(verifyRuntimeDependencies, "verifyBinaryApi", ":checks:run", ":platform:assembleRelease", ":platform:assembleAndroidTest", ":platform:lintRelease", ":catalog:jar", ":rag:jar", ":vector:assembleRelease", ":vector:assembleAndroidTest", ":vector:lintRelease")
     dependsOn(":assistant-checks:run")
     if (!developerPreview) dependsOn(":litert:verifyHeldRuntimeArtifact", ":litert:lintRelease", ":litert:assembleRelease", ":litert:assembleDebugAndroidTest")
+    if (geminiNano) dependsOn(":mlkit:assembleRelease", ":mlkit:lintRelease")
 }
 tasks.register<Exec>("verifyBinaryApi") {
     dependsOn(modules.map { ":$it:publishSdkPublicationToSdkBundleRepository" })
@@ -113,4 +116,5 @@ tasks.register("check") { dependsOn("verifySdk") }
 tasks.register("bundleSdk") {
     dependsOn("verifySdk")
     dependsOn(modules.map { ":$it:publishSdkPublicationToSdkBundleRepository" })
+    if (geminiNano) dependsOn(":mlkit:publishSdkPublicationToSdkBundleRepository")
 }

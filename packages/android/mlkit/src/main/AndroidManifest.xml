@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- No INTERNET permission: network access is the host app's separate decision. -->
+    <application>
+        <!-- ML Kit initializes only when the host explicitly calls GeminiNanoAdapter.create. -->
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider" tools:node="remove"/>
+    </application>
+</manifest>
