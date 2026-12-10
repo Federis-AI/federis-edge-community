@@ -19,17 +19,28 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify author DCO sign-offs for pull requests
+      - name: Verify clearance and DCO sign-offs for pull requests
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.id }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.id }}
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
         run: |
           python3 scripts/verify_dco.py --self-test
           if [ "$EVENT_NAME" = pull_request ]; then
-            case "$ASSOCIATION" in OWNER|MEMBER|COLLABORATOR) ;; *) echo 'External submissions held pending approved inbound commercial relicensing rights'; exit 1;; esac
-            python3 scripts/verify_dco.py "$BASE" "$HEAD"
+            if [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+              [[ "$BASE" =~ ^[a-f0-9]{40}$ ]]
+              git show "$BASE:scripts/verify_contributor_clearance.py" | python3 - "$BASE" "$HEAD" "$PR_NUMBER" "$AUTHOR_ID"
+              git show "$BASE:scripts/verify_dco.py" | python3 - "$BASE" "$HEAD"
+            else
+              case "$ASSOCIATION" in OWNER|MEMBER|COLLABORATOR) ;; *) echo 'Maintainer clearance required for same-repository submissions'; exit 1;; esac
+              python3 scripts/verify_dco.py "$BASE" "$HEAD"
+            fi
           fi
   hygiene:
     name: Preview source and secrets
