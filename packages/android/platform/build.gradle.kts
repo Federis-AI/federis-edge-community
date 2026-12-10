@@ -16,7 +16,7 @@ publishing {
             pom {
                 name.set("Federis Edge platform")
                 description.set("Federis Edge development SDK; optional native-runtime exceptions documented separately.")
-                url.set("https://github.com/Federis-AI/federis-edge")
+                url.set("https://github.com/Federis-AI/federis-edge-community")
             }
         }
     }

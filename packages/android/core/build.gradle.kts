@@ -10,7 +10,7 @@ publishing {
             pom {
                 name.set("Federis Edge core")
                 description.set("Federis Edge governed AI SDK development artifact; PolyForm-licensed; private review candidate.")
-                url.set("https://github.com/Federis-AI/federis-edge")
+                url.set("https://github.com/Federis-AI/federis-edge-community")
             }
         }
     }

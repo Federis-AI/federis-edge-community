@@ -24,7 +24,7 @@ run {
             extensions.configure<PublishingExtension> {
                 publications.withType<MavenPublication>().configureEach {
                     pom {
-                        url.set("https://github.com/Federis-AI/federis-edge")
+                        url.set("https://github.com/Federis-AI/federis-edge-community")
                         licenses {
                             license {
                                 name.set("PolyForm Small Business License 1.0.0")

@@ -40,14 +40,14 @@ jobs:
             else
               case "$ASSOCIATION" in
                 OWNER|MEMBER|COLLABORATOR) ;;
-                *)
-                  # GitHub reports the verified administrator as CONTRIBUTOR
-                  # in webhook payloads for this bootstrap PR.
-                  if [[ "$PR_NUMBER:$AUTHOR_ID:$BASE_REPO" != "14:769474:1489764095" ]]; then
+                CONTRIBUTOR)
+                  # Preserve the verified administrator fallback from main.
+                  if [[ "$AUTHOR_ID:$BASE_REPO" != "769474:1489764095" ]]; then
                     echo 'Maintainer clearance required for same-repository submissions'
                     exit 1
                   fi
                   ;;
+                *) echo 'Maintainer clearance required for same-repository submissions'; exit 1 ;;
               esac
               python3 scripts/verify_dco.py "$BASE" "$HEAD"
             fi
