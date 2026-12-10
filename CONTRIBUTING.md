@@ -16,3 +16,5 @@ DCO sign-off records provenance. The agreement supplies the express grant AI Ars
 Keep governance fail-closed. Add relevant denial and audit tests, preserve the runtime adapter boundary, and discuss new dependencies before adding them.
 
 Maintainer ledger format (example only): `{"42":{"author_id":"12345","head":"<full reviewed SHA>","record":"CLR-EXAMPLE"}}`. For a clean sync, create a signed merge commit with the reviewed contribution as first parent and the current protected base as second parent. If automatic merging has conflicts, clear the resolved revision before proceeding.
+
+<!-- Synthetic contributor-clearance smoke test. -->
