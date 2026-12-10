@@ -19,41 +19,38 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify author DCO sign-offs for pull requests
+      - name: Verify clearance and DCO sign-offs for pull requests
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          ASSOCIATION: ${{ github.event.pull_request.author_association }}
-          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_REPOSITORY_ID: ${{ github.event.pull_request.head.repo.id }}
-          BASE_REPOSITORY_ID: ${{ github.event.pull_request.base.repo.id }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.id }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.id }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
         run: |
           python3 scripts/verify_dco.py --self-test
           if [ "$EVENT_NAME" = pull_request ]; then
-            if [ "$PR_NUMBER" = 2 ] && [ "$AUTHOR_ID" = 301149025 ] && [ "$BASE_REPOSITORY_ID" = 1489764095 ] && [ "$HEAD_REPOSITORY_ID" = "$BASE_REPOSITORY_ID" ]; then
-              # The owner cleared this contributor commit for PR #2 only.
-              cleared=7c0abc475df22a9551da92a337ac17e9ddd1e129
-              gate_fix=1b009dc81bcd41d4c691d1a058565b6aa2d10b64
-              test "$(git show -s --format=%P "$gate_fix")" = "$cleared"
-              test "$(git show -s --format=%P "$HEAD")" = "$gate_fix"
-              test "$(git rev-list --count "$BASE..$HEAD")" = 3
-              git diff --exit-code "$gate_fix" "$HEAD" -- . ':(exclude).github/workflows/preview.yml' ':(exclude)preview-source-manifest.json' ':(exclude)packages/android/settings.gradle.kts'
+            if [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+              [[ "$BASE" =~ ^[a-f0-9]{40}$ ]]
+              git show "$BASE:scripts/verify_contributor_clearance.py" | python3 - "$BASE" "$HEAD" "$PR_NUMBER" "$AUTHOR_ID"
+              git show "$BASE:scripts/verify_dco.py" | python3 - "$BASE" "$HEAD"
             else
               case "$ASSOCIATION" in
                 OWNER|MEMBER|COLLABORATOR) ;;
                 CONTRIBUTOR)
-                  # GitHub may label the repository admin as CONTRIBUTOR when org membership is private.
-                  if [ "$AUTHOR_ID" != 769474 ] || [ -z "$BASE_REPOSITORY_ID" ] || [ "$HEAD_REPOSITORY_ID" != "$BASE_REPOSITORY_ID" ]; then
-                    echo 'External submissions held pending approved inbound commercial relicensing rights'
+                  # Preserve the verified administrator fallback from main.
+                  if [[ "$AUTHOR_ID:$BASE_REPO" != "769474:1489764095" ]]; then
+                    echo 'Maintainer clearance required for same-repository submissions'
                     exit 1
                   fi
                   ;;
-                *) echo 'External submissions held pending approved inbound commercial relicensing rights'; exit 1;;
+                *) echo 'Maintainer clearance required for same-repository submissions'; exit 1 ;;
               esac
+              python3 scripts/verify_dco.py "$BASE" "$HEAD"
             fi
-            python3 scripts/verify_dco.py "$BASE" "$HEAD"
           fi
   hygiene:
     name: Preview source and secrets

@@ -1,8 +1,15 @@
-## Contribution review (private preview)
+## What changed?
 
-External code submissions are held pending approval of an inbound contribution agreement adequate for both PolyForm and commercial licensing. DCO sign-off is necessary but not a substitute for rights review.
+Link the roadmap issue and describe the change.
 
-- [ ] Rights and provenance confirmed by authorized maintainers.
-- [ ] DCO sign-offs and approved inbound terms verified.
-- [ ] No unreviewed dependency, runtime, weight, confidential data or credentials.
-- [ ] Governance and denial tests, source inventory and independent review completed.
+## Verification
+
+Describe the tests you ran and any device limitations. Use synthetic data.
+
+## Contribution checklist
+
+- [ ] Every contributing commit has an author-matching DCO sign-off.
+- [ ] I disclosed co-authors, employer or client ownership, and third-party material to the maintainers where applicable.
+- [ ] I kept signed agreements, personal information, secrets, and private data out of GitHub.
+
+External contributors should follow the [clearance process](../CONTRIBUTING.md) before requesting merge.
