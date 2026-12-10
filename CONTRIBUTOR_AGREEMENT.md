@@ -1,6 +1,6 @@
 # Federis Edge Contributor License Agreement
 
-Draft v1. AI Arsenal Private Limited will announce when this form is accepted for use. Until then, maintainers will hold submissions under the existing policy.
+Version 1. Approved by AI Arsenal Private Limited on 10 December 2026. Effective for submissions when this version is published on the repository’s default branch.
 
 **Parties and scope.** This agreement is between AI Arsenal Private Limited (AI Arsenal) and the copyright owner identified in the signature record (Contributor). An authorized representative may sign for an organization. The agreement applies to the code, documentation, tests and other material identified in that record by repository, pull request and full commit SHA (Contribution). Additional revisions require fresh scope confirmation.
 
@@ -10,4 +10,4 @@ Draft v1. AI Arsenal Private Limited will announce when this form is accepted fo
 
 **Authority and provenance.** Contributor confirms they own or have authority to grant the rights above. Contributor must identify any other rightsholder, employer or client claim, co-authored material, or third-party material and its license. Disclosed third-party material remains subject to its own terms and requires separate review. An individual signature cannot convey rights owned by an employer, client or co-author. Contributor agrees to notify AI Arsenal of any later-discovered issue with their authority or the material's provenance.
 
-**Signature record.** Supply the Contributor's legal name, representative name and title if applicable, GitHub username, repository, pull request number, full head SHA, any exceptions or third-party disclosures, signature and date. Each necessary rightsholder must sign or provide documented authority. Send the signed record privately using the channel confirmed by a maintainer. The public repository records only scope and an opaque verification reference.
+**Signature record.** Supply the Contributor's legal name, representative name and title if applicable, GitHub username, repository, pull request number, full head SHA, any exceptions or third-party disclosures, signature and date. Each necessary rightsholder must sign or provide documented authority. Send the signed record privately to contact@federis.in with the subject “Federis Edge contributor agreement”. The public repository records only scope and an opaque verification reference.
