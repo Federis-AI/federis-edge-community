@@ -100,7 +100,7 @@
     "packages/android/platform/build.gradle.kts": "651b35da263aff4356831efa0b5ab026eddf57a738bc9439fac2519e71e25e48",
     "packages/android/platform/consumer-rules.pro": "a58a383d8c0a779d77d99406597a0c948fe60faa77ea507f07bf1f851060c834",
     "packages/android/platform/src/androidTest/kotlin/com/federis/edge/android/GpuComputeFixture.kt": "785f3592088f402528709ea35940db7194274e3d602e11b2cae8141ff624d008",
-    "packages/android/platform/src/androidTest/kotlin/com/federis/edge/android/PlatformChecks.kt": "536bb7b1d815f38312ea6ca5a552034c88f1b4782cb5f594781666b7a58261f1",
+    "packages/android/platform/src/androidTest/kotlin/com/federis/edge/android/PlatformChecks.kt": "00716d685f29c938e8b0b70ae5cbe3413877f084338a295d4967c9b4f5a82c79",
     "packages/android/platform/src/main/AndroidManifest.xml": "343d5be1ac17cdd45d1a2f2ddc616c509290e655869125a9422a96d88aa66066",
     "packages/android/platform/src/main/kotlin/com/federis/edge/AndroidAcceleratorDiagnostics.kt": "62c9c267e72a2189b82d784772f2d55af7cbe6f0c14ade80caec03cc206dfcc0",
     "packages/android/platform/src/main/kotlin/com/federis/edge/AndroidDeviceProfiler.kt": "d33512a7785de16cca701d08130115ad7381c82e264194b01daa6faa02dd8575",

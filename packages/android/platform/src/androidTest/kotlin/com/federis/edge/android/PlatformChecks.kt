@@ -52,22 +52,52 @@ class PlatformChecks : Instrumentation() {
                 check(stores.encryptedState("state").transaction { it to it?.toList() } == listOf<Byte>(1, 2, 3))
                 count++; progress("Protected state atomic reopen", count)
                 val linkDirectory = java.nio.file.Files.createTempDirectory(targetContext.noBackupFilesDir.toPath(), "edge-links")
-                val untouched = linkDirectory.resolve("untouched")
-                java.nio.file.Files.write(untouched, byteArrayOf(7))
-                for (suffix in listOf("", ".new", ".bak", ".lock")) {
-                    val link = linkDirectory.resolve("state$suffix")
-                    java.nio.file.Files.createSymbolicLink(link, untouched)
-                    try {
-                        val result = runCatching {
-                            AndroidAtomicBlobStore(linkDirectory.toFile(), "state").transaction<Unit> { error("Linked storage accepted") }
+                try {
+                    val untouched = linkDirectory.resolve("untouched")
+                    java.nio.file.Files.write(untouched, byteArrayOf(7))
+                    for (suffix in listOf("", ".new", ".bak", ".lock")) {
+                        java.nio.file.Files.deleteIfExists(linkDirectory.resolve("state.lock"))
+                        val link = linkDirectory.resolve("state$suffix")
+                        java.nio.file.Files.createSymbolicLink(link, untouched)
+                        try {
+                            val result = runCatching {
+                                AndroidAtomicBlobStore(linkDirectory.toFile(), "state").transaction<Unit> { error("Linked storage accepted") }
+                            }
+                            check(result.exceptionOrNull() is java.io.IOException)
+                            check(java.nio.file.Files.readAllBytes(untouched).contentEquals(byteArrayOf(7)))
+                        } finally {
+                            java.nio.file.Files.deleteIfExists(link)
+                            java.nio.file.Files.deleteIfExists(linkDirectory.resolve("state.lock"))
                         }
-                        check(result.exceptionOrNull() is java.io.IOException)
-                        check(java.nio.file.Files.readAllBytes(untouched).contentEquals(byteArrayOf(7)))
-                    } finally {
-                        java.nio.file.Files.delete(link)
                     }
+                } finally {
+                    linkDirectory.toFile().deleteRecursively()
                 }
                 count++; progress("Linked state, sidecar and lock files rejected", count)
+                // Interrupted write: leftover truncated .new sidecar must preserve committed encrypted state.
+                val stateDir = File(targetContext.noBackupFilesDir, "federis-edge")
+                val stateNew = File(stateDir, "$namespace.state.new")
+                stateNew.writeBytes(byteArrayOf(0x00, 0x01, 0x02))
+                check(stores.encryptedState("state").transaction { it to it?.toList() } == listOf<Byte>(1, 2, 3))
+                stateNew.delete()
+                // Interrupted write: committed state moved to .bak with truncated replacement must recover committed state.
+                val stateBase = File(stateDir, "$namespace.state")
+                val stateBak = File(stateDir, "$namespace.state.bak")
+                val committedCiphertext = stateBase.readBytes()
+                stateBak.writeBytes(committedCiphertext)
+                stateBase.writeBytes(committedCiphertext.copyOf(10))
+                check(stores.encryptedState("state").transaction { it to it?.toList() } == listOf<Byte>(1, 2, 3))
+                stateBak.delete()
+                // Interrupted write: truncated committed state without valid backup must fail closed.
+                val corruptState = stores.encryptedState("corrupt")
+                corruptState.transaction { byteArrayOf(9, 8, 7) to Unit }
+                val corruptBase = File(stateDir, "$namespace.corrupt")
+                corruptBase.writeBytes(corruptBase.readBytes().copyOf(12))
+                val corruptResult = runCatching { stores.encryptedState("corrupt").transaction { it to it?.toList() } }
+                check(corruptResult.isFailure)
+                stores.deleteKey("corrupt")
+                stateDir.listFiles()?.filter { it.name.startsWith("$namespace.corrupt") }?.forEach { it.delete() }
+                count++; progress("Interrupted write preserves committed encrypted state or fails closed", count)
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("federis-edge.$namespace.state") }
                 try { stores.encryptedState("state").transaction { it to Unit }; error("Lost key accepted") } catch (_: javax.crypto.AEADBadTagException) { }
                 count++; progress("Key replacement fails closed", count)
