@@ -186,6 +186,7 @@ fun main(args: Array<String>) = runBlocking {
         return@runBlocking
     }
     passed += catalogChecks()
+    passed += recommenderChecks()
     passed += ragChecks()
     passed += vectorStoreChecks()
 
