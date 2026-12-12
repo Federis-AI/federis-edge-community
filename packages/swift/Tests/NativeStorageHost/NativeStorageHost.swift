@@ -31,10 +31,6 @@ private func makeSignedPolicyBundle(revision: Int64, key: P256.Signing.PrivateKe
     return env
 }
 
-private struct HostClock: SwiftPolicyClock {
-    func wallMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
-    func monotonicMillis() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
-}
 private struct HostIdentity: ScopedIdentityResolver {
     func resolve(purpose: String, classification: String) async throws -> ScopedContext {
         ScopedContext(assurance: .platformVerified, purposes: ["demo"], classifications: ["public"])
@@ -86,11 +82,6 @@ private struct NativeStorageView: View {
             let event = AuditEvent(requestID: UUID(), policyVersion: 1, provider: "fake", model: "fixture", stage: "terminal", reason: "allowed", elapsedMilliseconds: 1, timestampMillis: 1)
             try await stores.audit.append(event)
             let auditPath = dir.appendingPathComponent("audit-\(namespace)").path
-            if let protection = try manager.attributesOfItem(atPath: auditPath)[.protectionKey] as? FileProtectionType {
-                observedFileProtection = protection.rawValue
-                guard protection == .completeUntilFirstUserAuthentication else { throw EdgeError.auditUnavailable }
-                deviceChecks.append("file-protection-complete-until-first-auth")
-            }
             let events = try await other.audit.export(consent: true)
             guard events.count == 1, events[0].requestID == event.requestID else { throw EdgeError.auditUnavailable }; checks.append("encrypted-audit-reopen")
 
@@ -98,17 +89,43 @@ private struct NativeStorageView: View {
             let authority = P256.Signing.PrivateKey()
             let bundleV2 = try makeSignedPolicyBundle(revision: 2, key: authority)
             let bundleV1 = try makeSignedPolicyBundle(revision: 1, key: authority)
-            let verifier = try SwiftSignedPolicyVerifier(pinnedKeys: ["authority": authority.publicKey.derRepresentation], state: stores.policy, clock: HostClock())
+            let pinnedKeys = ["authority": authority.publicKey.derRepresentation]
+            let guards = ["input": HostGuard(blocked: "blocked-in"), "output": HostGuard(blocked: "SECRET_DENIED_OUTPUT")]
+            let verifier = try SwiftSignedPolicyVerifier(pinnedKeys: pinnedKeys, state: stores.policy, clock: SystemSwiftPolicyClock())
             let edge = try await SignedLocalEdge.initialize(
                 bundle: bundleV2, verifier: verifier, provider: HostProvider(), identity: HostIdentity(),
-                resources: HostResources(), guards: ["input": HostGuard(blocked: "blocked-in"), "output": HostGuard(blocked: "SECRET_DENIED_OUTPUT")], audit: stores.audit
+                resources: HostResources(), guards: guards, audit: stores.audit
             )
+            #if !targetEnvironment(simulator)
+            let paths = [dir.path, auditPath, dir.appendingPathComponent("policy-\(namespace)").path]
+            for path in paths {
+                let protection = try manager.attributesOfItem(atPath: path)[.protectionKey] as? FileProtectionType
+                guard protection == .completeUntilFirstUserAuthentication else { throw EdgeError.auditUnavailable }
+            }
+            observedFileProtection = FileProtectionType.completeUntilFirstUserAuthentication.rawValue
+            deviceChecks.append("file-protection-complete-until-first-auth")
+            #endif
+
+            let reopened = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault)
+            let reopenedVerifier = try SwiftSignedPolicyVerifier(pinnedKeys: pinnedKeys, state: reopened.policy, clock: SystemSwiftPolicyClock())
+            do {
+                _ = try await SignedLocalEdge.initialize(
+                    bundle: bundleV1, verifier: reopenedVerifier, provider: HostProvider(), identity: HostIdentity(),
+                    resources: HostResources(), guards: guards, audit: reopened.audit
+                )
+                throw EdgeError.configInvalid
+            } catch let error as EdgeError where error == .policyRollback {
+                deviceChecks.append("persisted-policy-rollback-denied")
+            }
+
             do {
                 try await edge.updatePolicy(bundleV1)
                 throw EdgeError.configInvalid
             } catch let error as EdgeError where error == .policyRollback {
                 deviceChecks.append("signed-policy-rollback-denied")
             }
+            let allowed = try await edge.generate("allowed", purpose: "demo", classification: "public")
+            guard allowed.text == "approved-synthetic-output" else { throw EdgeError.configInvalid }
             do {
                 _ = try await edge.generate("trigger-denied-output", purpose: "demo", classification: "public")
                 throw EdgeError.configInvalid
@@ -116,6 +133,12 @@ private struct NativeStorageView: View {
                 deviceChecks.append("denied-output-withheld")
             }
             await edge.close()
+            let auditAfterInference = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault)
+            let terminal = try await auditAfterInference.audit.export(consent: true).last
+            let ciphertext = try Data(contentsOf: URL(fileURLWithPath: auditPath))
+            guard terminal?.stage == "terminal", terminal?.reason == EdgeError.guardBlocked.rawValue,
+                  ciphertext.range(of: Data("SECRET_DENIED_OUTPUT".utf8)) == nil else { throw EdgeError.auditUnavailable }
+            deviceChecks.append("denial-audit-reopened")
 
             guard SecItemDelete(query as CFDictionary) == errSecSuccess else { throw EdgeError.auditUnavailable }
             do { _ = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault); throw EdgeError.configInvalid }
