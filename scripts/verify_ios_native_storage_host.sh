@@ -30,7 +30,7 @@ RESULT="$DATA/Documents/result-$RUN.json"
 for ((i=0; i<60; i++)); do
     if [[ -f "$RESULT" ]]; then
         cp "$RESULT" "$OUT/result.json"
-        python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps(r,indent=2)); sys.exit(0 if r["runID"]==sys.argv[2] and r["status"].startswith("PASS:") and len(r["checks"])==7 else 1)' "$OUT/result.json" "$RUN"
+        python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps(r,indent=2)); sys.exit(0 if r["runID"]==sys.argv[2] and r["status"].startswith("PASS:") and len(r["checks"])==7 and {"signed-policy-rollback-denied","persisted-policy-rollback-denied","denied-output-withheld","denial-audit-reopened"} <= set(r["deviceChecks"]) else 1)' "$OUT/result.json" "$RUN"
         echo "Native simulator storage evidence: $OUT/result.json"
         exit 0
     fi
