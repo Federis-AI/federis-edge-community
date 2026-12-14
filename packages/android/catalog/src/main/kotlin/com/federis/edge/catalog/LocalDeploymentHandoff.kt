@@ -25,7 +25,21 @@ object LocalDeploymentHandoff {
             addProperty("maxAdditionalLatencyMillis", maxAdditionalLatencyMillis)
             result.observedLatencyDeltaMillis?.let { addProperty("observedLatencyDeltaMillis", it) }
             result.candidate?.let { add("candidateForOwnerReview", metadata(it)) }
+            // Bind both sides: the reviewer sees exactly which model, runtime, policy and device evidence each came from.
+            add("approvedBaseline", metadata(approved))
+            add("candidateEvidence", metadata(candidate))
+            add("identityChanges", JsonArray().apply { identityChanges(approved, candidate).forEach(::add) })
         }.bytes()
+    }
+
+    /** Which bound identities differ between baseline and candidate evidence, in a fixed order. */
+    private fun identityChanges(approved: LocalDeploymentDraft, candidate: LocalDeploymentDraft): List<String> = buildList {
+        if (approved.artifact.sha256 != candidate.artifact.sha256 || approved.artifact.revision != candidate.artifact.revision ||
+            approved.artifact.repository != candidate.artifact.repository || approved.artifact.filename != candidate.artifact.filename ||
+            approved.route.modelId != candidate.route.modelId) add("model")
+        if (approved.runtimeRevision != candidate.runtimeRevision || approved.route.providerId != candidate.route.providerId) add("runtime")
+        if (approved.policyDigest != candidate.policyDigest) add("policy")
+        if (approved.deviceProfile != candidate.deviceProfile) add("device")
     }
 
     private fun envelope(kind: String) = JsonObject().apply {
