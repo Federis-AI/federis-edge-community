@@ -4,7 +4,7 @@ Tracks [#10](https://github.com/Federis-AI/federis-edge-community/issues/10) · 
 
 The deployment review tools compare a **baseline** (the currently approved model and policy) with a **candidate** using repeated evaluation runs on one physical device configuration. They are **review-only**: they never sign, activate, roll back or ship a policy or model. This guide shows how to run them on real devices and hand the result to a reviewer with the user's consent.
 
-> **Status:** procedures, identity binding and the consented handoff are implemented and covered by checks with **simulated** evidence. **No physical-device results are recorded yet** (§6). Evidence is host-reported, not device attestation.
+> **Status:** **Android: run on a physical phone** (motorola edge 70 fusion, Android 16) with real model inference; every gate behaved as specified (§6). **iOS: not run.** Evidence is host-reported, not device attestation.
 
 ## 1. What gets bound to each side
 
@@ -84,11 +84,46 @@ In `packages/android/checks/…/Checks.kt` (214 in total, all passing; full `ver
 
 Removing the baseline identities from the export makes the suite fail.
 
-## 6. Physical-device results (not yet run)
+## 6. Physical-device results
 
-| Platform | Device profile | Baseline → candidate | Runs | Result | Stale / recovery checked | Handoff |
-| --- | --- | --- | --- | --- | --- | --- |
-| Android | *not run* | | | | | |
-| iOS | *not run* | | | | | n/a (no Swift export) |
+### Android: motorola edge 70 fusion (2026-12-14)
 
-Contributors with hardware: follow §2 with a separately provisioned runtime and reviewed model, then add a row per device. Report failures as they are, and use "not run" rather than an estimate.
+| | |
+| --- | --- |
+| Device | motorola edge 70 fusion, Snapdragon SM7635 (8 cores, arm64 with dot-product and i8mm), 11.7 GB RAM |
+| OS | Android 16 (API 36), build `W2WE36.56-98-19` |
+| Device profile label | `motorola-edge-70-fusion.android-16.w2we36-56-98-19` |
+| SDK | branch `issue-10-deployment-review-evidence` (this PR), `core` + `catalog` compiled to DEX and run under ART via `app_process` |
+| Runtime | llama.cpp `v1.1.1` CPU build, label `llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t<threads>` |
+| Models | SmolLM2-1.7B-Instruct q4_k_m (`decd2598…`) and SmolLM2-360M-Instruct q8_0 (`48ab3034…`), Apache-2.0, pinned revisions; SHA-256 verified on the phone |
+| Suite | `issue10-synthetic` v1: three one-word questions (France's capital, sky colour, 2 plus 2) and one input-guard denial |
+| Power | Battery, 87%, not charging; policy floors 1 GiB free memory and 15% battery, read live from `/proc/meminfo` and the battery driver |
+| Harness and raw evidence | [`tests/device/android-rollout/`](../tests/device/android-rollout/) · `results/2026-12-14-motorola-edge-70-fusion/` |
+
+| Step (policy revision) | Setup | Result | Worst case | Notes |
+| --- | --- | --- | --- | --- |
+| Baseline (1) | 1.7B, 4 threads | `READY_FOR_OWNER_REVIEW` | 2,523 ms | 3/3 runs, all 4 cases passed; guard denial 34–49 ms with no model call |
+| Candidate A: model downgrade (2) | 360M, 4 threads | `FAILED_EVIDENCE` | — | Answered "2" to "What is 2 plus 2?" in all 3 runs. A real quality regression, caught before review |
+| Candidate B: runtime change (3) | 1.7B, 2 threads | `READY_FOR_OWNER_REVIEW` | 2,847 ms | All cases passed |
+| Compare baseline → B, tolerance 0 | | `LATENCY_REGRESSION` | +324 ms | Held; no candidate proposed |
+| Compare baseline → B, tolerance 30 s | | `READY_FOR_OWNER_REVIEW` | +324 ms | |
+| Compare baseline → A | | `MISSING_REVIEW` | | A never formed a draft |
+| Stale: policy update during runs (4 → 5) | 1.7B, 2 threads | `INCOMPATIBLE_EVIDENCE` | | Runs saw revisions 4 and 5; no draft |
+| Stale: candidate expired (6, 75 s policy) | 1.7B, 2 threads | `CANDIDATE_POLICY_NOT_CURRENT` | | Drafted as `READY_FOR_OWNER_REVIEW` before expiry; refused after waiting 50.7 s for it to lapse |
+| Recovery (7) | 1.7B, 4 threads | `READY_FOR_OWNER_REVIEW` over held B | 2,505 ms | Fresh runs; re-approving the old revision 1 gives `POLICY_REVISION_NOT_INCREASED` |
+| Consented handoff (baseline vs B) | | Delivered, 3,180 bytes | | `identityChanges: ["runtime", "policy"]`; both sides carry device, runtime, model and 3 run IDs; status `LATENCY_REGRESSION`, no proposed candidate |
+
+**Notes on this run:**
+- **Latency covers the whole governed request:** signed-policy checks, guards, audit, plus starting llama.cpp and loading the model for each request, then 8 greedy tokens. It is not raw model throughput.
+- The adapter takes the first word of the answer in lower case (for example "Blue." → `blue`) before the SDK's exact-text check. The expected answers were set to the correct answers before the run and were not tuned to either model.
+- The phone's USB link dropped repeatedly during large transfers (adb "Protocol error"), so the files were copied in verified chunks and the run used wireless debugging. Nothing about the run depends on the transport.
+- It's a command-line harness under ART, not a packaged app, and one device only. Thermal state was not recorded.
+
+### Still open
+
+| Platform | Status |
+| --- | --- |
+| iOS | **Not run**: needs a Mac with Xcode and a physical iPhone. There is also no Swift handoff export (§3). |
+| Other Android devices and accelerators | Not run; see #5 for GPU/NPU backends. |
+
+Contributors with hardware: follow §2 or reuse the Android harness, then add a section per device. Report failures as they are, and write "not run" rather than an estimate.
