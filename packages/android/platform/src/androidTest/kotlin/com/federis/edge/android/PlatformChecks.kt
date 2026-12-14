@@ -182,6 +182,52 @@ class PlatformChecks : Instrumentation() {
                     check(!keyStore.containsAlias(keyAlias) && AuditExportVerifier.verify(encoded, "native-check", challenge, enrolled).events.size == 2)
                     count++; progress("Wrong or lost signing key denies without implicit re-enrollment", count)
                 } finally { sdk.close() }
+
+                // Repeatable governed CPU vs GPU benchmark + NPU unsupported/fallback check (Issue #5)
+                val benchIters = 10
+                val cpuTimes = LongArray(benchIters)
+                val gpuTimes = LongArray(benchIters)
+                val cpuProbe = AndroidRuntimeResourceProbe(targetContext, relaxed)
+                val gpuProbe = AndroidRuntimeResourceProbe(targetContext, gpuBudget, AcceleratorTelemetry { AcceleratorUsage(10.0, null, SystemClock.elapsedRealtime()) })
+                val thermalBefore = cpuProbe.pressure().thermalStatus
+                val cpuSdk = AndroidFederisEdge.initializeLocal(targetContext, "$signedNamespace-cpu", feature, SignedPolicyBundleCodec.encode(bundle),
+                    mapOf("authority" to authority.public), LocalRuntime { _, _, sink ->
+                        var acc = 0.0f; for (k in 0 until 262_144) acc += (k % 17) * 0.001f
+                        sink.append("cpu:$acc"); 1
+                    },
+                    mapOf("input" to LiteralBlockGuard("input", listOf("blocked")), "output" to LiteralBlockGuard("output", listOf("blocked"))),
+                    ContextResolver { TrustedContext(Assurance.APP_ASSERTED, setOf("demo"), setOf("public")) })
+                try {
+                    for (i in 0 until benchIters) {
+                        val t0 = SystemClock.elapsedRealtimeNanos()
+                        check(cpuSdk.generate(feature.request("cpu-$i")) is Completion.Approved)
+                        cpuTimes[i] = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000L
+                    }
+                } finally { cpuSdk.close() }
+                var gpuRenderer = "unsupported"
+                if (accelerator.glesComputeAdvertised) {
+                    AndroidAcceleratorDiagnostics.requireGpuAdmission(gpuProbe, route, Limits())
+                    val gpuSdk = AndroidFederisEdge.initializeLocal(targetContext, "$signedNamespace-gpu", feature, SignedPolicyBundleCodec.encode(bundle),
+                        mapOf("authority" to authority.public), LocalRuntime { _, _, sink ->
+                            gpuRenderer = GpuComputeFixture.execute()
+                            sink.append("gpu:$gpuRenderer"); 1
+                        },
+                        mapOf("input" to LiteralBlockGuard("input", listOf("blocked")), "output" to LiteralBlockGuard("output", listOf("blocked"))),
+                        ContextResolver { TrustedContext(Assurance.APP_ASSERTED, setOf("demo"), setOf("public")) })
+                    try {
+                        for (i in 0 until benchIters) {
+                            val t0 = SystemClock.elapsedRealtimeNanos()
+                            check(gpuSdk.generate(feature.request("gpu-$i")) is Completion.Approved)
+                            gpuTimes[i] = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000L
+                        }
+                    } finally { gpuSdk.close() }
+                }
+                val npuDenied = runCatching { AndroidAcceleratorDiagnostics.requireNpuAdmission(gpuProbe, route, Limits()) }.exceptionOrNull() as? EdgeException
+                check(npuDenied?.reason == Reason.RESOURCE_LIMIT)
+                val pressureAfter = cpuProbe.pressure()
+                val cpuMed = cpuTimes.sorted()[benchIters / 2]
+                val gpuMed = gpuTimes.sorted()[benchIters / 2]
+                count++; progress("Governed benchmark CPU med=${cpuMed}ms vs GPU($gpuRenderer) med=${gpuMed}ms, NPU denied/fallback=cpu, memHeadroom=${pressureAfter.heapHeadroomBytes / (1024 * 1024)}MB, thermal=$thermalBefore->${pressureAfter.thermalStatus}", count)
             }
             resultCode = Activity.RESULT_OK
             report = "PASS: $count native Android secure-storage checks\n"
