@@ -104,6 +104,71 @@ suspend fun catalogChecks(): Int {
         check(calls==3&&report.approvedCount==2&&report.samples.size==3&&report.medianMs==100L&&report.p95Ms==100L&&report.wallTokensPerSecond==100.0&&report.samples[1].denial==Reason.GUARD_BLOCKED&&!report.toString().contains("raw-private-fixture"))
         check(runCatching{GgufBenchmark.run(a,4){error("must not run")}}.isFailure)
     }
+    test("expanded GGUF compatibility matrix: new arch/quant, pinning, sustained inference, denied outputs, cancellation and per-device reporting") {
+        val entries = GgufCompatibilityCatalog.pinnedEntries
+        check(entries.any { it.architecture == "phi3" && it.artifact == Phi3Gguf.mini4kQ4 && it.artifact.license == "mit" })
+        check(entries.any { it.architecture == "qwen2" && it.quantization == "Q5_K_M" && it.artifact == QwenGguf.instruct05bQ5km && it.artifact.license == "apache-2.0" })
+        check(entries.all { it.artifact.revision.matches(Regex("[0-9a-f]{40}")) && it.runtimeRevision.isNotBlank() && it.runtimeLicenses.isNotEmpty() })
+
+        // Artifact verification for new phi3 and Q5_K_M synthetic GGUF fixtures + tamper rejection
+        val dir = java.nio.file.Files.createTempDirectory("federis-gguf-matrix").toFile()
+        try {
+            fun makeGguf(arch: String, fileType: Int): ByteArray = java.io.ByteArrayOutputStream().apply {
+                fun num32(v: Int) = write(java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(v).array())
+                fun num64(v: Long) = write(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(v).array())
+                fun str(v: String) { val b = v.toByteArray(); num64(b.size.toLong()); write(b) }
+                write("GGUF".toByteArray()); num32(3); num64(1); num64(3)
+                str("general.architecture"); num32(8); str(arch)
+                str("general.file_type"); num32(4); num32(fileType)
+                str("tokenizer.chat_template"); num32(8); str("<|im_start|>user<|im_end|>")
+            }.toByteArray()
+            for ((arch, ftype) in listOf("phi3" to 15, "qwen2" to 17)) {
+                val bytes = makeGguf(arch, ftype)
+                val file = File(dir, "$arch-$ftype.gguf").apply { writeBytes(bytes) }
+                val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                val art = ModelArtifact("federis-ai/$arch", "a".repeat(40), file.name, bytes.size.toLong(), sha, "mit", false, setOf(Modality.TEXT), setOf(ModelCapability.TEXT_GENERATION))
+                val compat = GgufModels.inspectCompatibility(DownloadedModel(art, file))
+                check(compat.architecture == arch && compat.fileType == ftype && compat.chatMlDelimiters)
+                catalogFails(CatalogReason.INTEGRITY_FAILED) { GgufModels.inspectCompatibility(DownloadedModel(art.copy(sha256 = "0".repeat(64)), file)) }
+            }
+        } finally { dir.deleteRecursively() }
+
+        // Sustained inference (repeats = 3 -> 9 calls), denied output, and per-(device, model, runtime) failure reporting
+        var clock = 0L
+        var q5Calls = 0
+        val matrix = GgufBenchmark.runMatrix(
+            deviceId = "LM-G850-android-31",
+            entries = entries,
+            repeats = 3,
+            clockNanos = { clock.also { clock += 50_000_000 } }
+        ) { entry, _ ->
+            if (entry.artifact == Phi3Gguf.mini4kQ4) error("insufficient RAM on test device")
+            if (entry.artifact == QwenGguf.instruct05bQ5km) {
+                q5Calls++
+                if (q5Calls == 5) GgufBenchmarkOutcome(Completion.Denied(java.util.UUID.randomUUID(), Reason.GUARD_BLOCKED), null)
+                else GgufBenchmarkOutcome(Completion.Approved(java.util.UUID.randomUUID(), "ok", 1, entry.artifact.identity, entry.artifact.identity), 8)
+            } else {
+                GgufBenchmarkOutcome(Completion.Approved(java.util.UUID.randomUUID(), "ok", 1, entry.artifact.identity, entry.artifact.identity), 8)
+            }
+        }
+        check(matrix.size == entries.size)
+        val q5Result = matrix.single { it.quantization == "Q5_K_M" }
+        check(q5Result.deviceId == "LM-G850-android-31" && q5Result.runtimeId == LlamaDevelopmentApproval.runtimeId)
+        check(q5Result.report?.approvedCount == 8 && q5Result.report?.samples?.count { it.denial == Reason.GUARD_BLOCKED } == 1)
+        val phi3Result = matrix.single { it.architecture == "phi3" }
+        check(phi3Result.report == null && phi3Result.failureReason?.contains("insufficient RAM") == true)
+
+        // Cooperative cancellation mid-run must propagate CancellationException
+        val cancelResult = runCatching {
+            var calls = 0
+            GgufBenchmark.runMatrix("LM-G850-android-31", entries.take(1), repeats = 2) { entry, _ ->
+                calls++
+                if (calls == 2) throw kotlinx.coroutines.CancellationException("user cancelled")
+                GgufBenchmarkOutcome(Completion.Approved(java.util.UUID.randomUUID(), "ok", 1, entry.artifact.identity, entry.artifact.identity), 4)
+            }
+        }
+        check(cancelResult.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
     test("network opt-in checked before credentials or transport") {
         val transport = Transport { _, _ -> error("Unexpected network") }
         var credentials = 0
