@@ -328,6 +328,52 @@ fun main(args: Array<String>) = runBlocking {
         val sdk = f.sdk(config = feature.configuration(), providers = feature.providers())
         denied(com.federis.edge.examples.describeLocalImage(feature, sdk, 1, 1, ByteArray(3), true), Reason.GUARD_BLOCKED); sdk.close()
     }
+    test("image upscale releases guarded pixels only through signed pipeline with opaque text tickets") { f ->
+        val fixedPolicy = policy(); val route = Route("local", "runtime", "model", ProviderKind.LOCAL); var inputs = 0; var outputs = 0; var calls = 0; val seen = mutableListOf<String>()
+        val feature = com.federis.edge.examples.GovernedImageUpscale(route, "demo", "public", 2, ImageContentGuard { inputs++; true },
+            com.federis.edge.examples.ImageOutputGuard { s, o -> outputs++; check(s.width == 1 && o.width == 2); true },
+            com.federis.edge.examples.LocalImageUpscaleRuntime { i, k, l -> calls++; com.federis.edge.examples.NearestNeighbourUpscaleRuntime.upscale(i, k, l) })
+        val text = mapOf("input" to ProbeGuard("input") { seen += it; GuardDecision.Permit }, "output" to ProbeGuard("output") { seen += it; GuardDecision.Permit })
+        val sdk = f.sdk(policy = fixedPolicy, config = feature.configuration(), providers = feature.providers(), guards = text)
+        fails(Reason.CONFIG_INVALID) { com.federis.edge.examples.GovernedImageUpscale(route, "demo", "public", 1, ImageContentGuard { true }, com.federis.edge.examples.ImageOutputGuard { _, _ -> true }, com.federis.edge.examples.NearestNeighbourUpscaleRuntime) }
+        fails(Reason.POLICY_DENIED) { feature.upscale(sdk, Rgb24Image(1, 1, byteArrayOf(1, 2, 3)), false) }
+        fails(Reason.RESOURCE_LIMIT) { feature.upscale(sdk, Rgb24Image(600, 1, ByteArray(1800)), true) }
+        check(inputs == 0 && calls == 0 && sdk.exportAudit(true).isEmpty())
+        val result = feature.upscale(sdk, Rgb24Image(1, 1, byteArrayOf(1, 2, 3)), true) as com.federis.edge.examples.ImageCompletion.Approved
+        check(result.image.width == 2 && result.image.height == 2 && result.image.pixels.contentEquals(ByteArray(12) { (it % 3 + 1).toByte() }))
+        check(inputs == 1 && outputs == 1 && calls == 1 && seen.size == 2 && seen[0].startsWith("image-in-") && seen[1].startsWith("image-out-"))
+        check(sdk.exportAudit(true).map { it.stage to it.reason } == listOf("preflight" to "ALLOWED", "terminal" to "ALLOWED"))
+        denied(sdk.generate(Request("image-in-forged", "demo", "public")), Reason.POLICY_DENIED); sdk.close()
+        val different = f.sdk(policy = fixedPolicy, config = feature.configuration(), audit = EncryptedAuditStore(f.encrypted("upscale-other")))
+        fails(Reason.POLICY_DENIED) { feature.upscale(different, Rgb24Image(1, 1, ByteArray(3)), true) }; different.close()
+    }
+    test("image upscale denials are audited and never release generated pixels") { f ->
+        val fixedPolicy = policy(); val route = Route("local", "runtime", "model", ProviderKind.LOCAL); val image = Rgb24Image(1, 1, ByteArray(3))
+        suspend fun outcome(name: String, input: ImageContentGuard = ImageContentGuard { true },
+                            output: com.federis.edge.examples.ImageOutputGuard = com.federis.edge.examples.ImageOutputGuard { _, _ -> true },
+                            runtime: com.federis.edge.examples.LocalImageUpscaleRuntime = com.federis.edge.examples.NearestNeighbourUpscaleRuntime,
+                            textOutput: GuardDecision = GuardDecision.Permit, limits: Limits = Limits()): Reason {
+            val feature = com.federis.edge.examples.GovernedImageUpscale(route, "demo", "public", 2, input, output, runtime, limits)
+            val sdk = f.sdk(policy = fixedPolicy, config = feature.configuration(), providers = feature.providers(), audit = EncryptedAuditStore(f.encrypted(name)),
+                guards = mapOf("input" to ProbeGuard("input"), "output" to ProbeGuard("output") { textOutput }))
+            try {
+                val result = feature.upscale(sdk, image, true)
+                check(result is com.federis.edge.examples.ImageCompletion.Denied) { "$name released pixels" }
+                check(sdk.exportAudit(true).last().let { it.stage == "terminal" && it.reason == result.reason.name })
+                return result.reason
+            } finally { sdk.close() }
+        }
+        var runs = 0; var outputChecks = 0
+        check(outcome("in-block", input = ImageContentGuard { false }, runtime = { _, _, _ -> runs++; error("must not run") }) == Reason.GUARD_BLOCKED && runs == 0)
+        check(outcome("in-fail", input = ImageContentGuard { error("guard detail") }) == Reason.GUARD_UNAVAILABLE)
+        check(outcome("out-block", output = { _, _ -> outputChecks++; false }) == Reason.GUARD_BLOCKED && outputChecks == 1)
+        check(outcome("out-fail", output = { _, _ -> error("guard detail") }) == Reason.GUARD_UNAVAILABLE)
+        check(outcome("dims", runtime = { i, _, _ -> i }, output = { _, _ -> outputChecks++; true }) == Reason.RESOURCE_LIMIT && outputChecks == 1)
+        check(outcome("runtime", runtime = { _, _, _ -> error("sensitive runtime detail") }) == Reason.PROVIDER_UNAVAILABLE)
+        check(outcome("text-out", textOutput = GuardDecision.Block) == Reason.GUARD_BLOCKED)
+        check(outcome("deadline", limits = Limits(timeoutMs = 50), runtime = { _, _, _ -> delay(5_000); error("must be cancelled") },
+            output = { _, _ -> outputChecks++; true }) == Reason.DEADLINE_EXCEEDED && outputChecks == 1)
+    }
     test("compiled model evaluation recipe runs governed public synthetic cases without raw report content") { f ->
         f.provider.text = "apple"; val feature = LocalFeature(Route("local", "runtime", "model", ProviderKind.LOCAL), "demo", "public")
         val sdk = f.sdk(config = feature.configuration(), guards = mapOf("input" to ProbeGuard("input") { if (it.contains("synthetic-blocked-case")) GuardDecision.Block else GuardDecision.Permit }, "output" to ProbeGuard("output")))
