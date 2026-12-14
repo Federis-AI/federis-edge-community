@@ -120,7 +120,7 @@
     "packages/android/settings.gradle.kts": "6387bc7ec3a150f78fdf0d4732d42ccde1957098156e35b81c33979c0098725b",
     "packages/android/vector/build.gradle.kts": "735edf4aad37cf25aeb81c99675147e50ac4a0537674b272ad7b96a1996acc4a",
     "packages/android/vector/consumer-rules.pro": "d77cf559d44329596308d1b08a9242026d4a7699b6cdf701ccae5c3225abd8c8",
-    "packages/android/vector/src/androidTest/kotlin/com/federis/edge/vector/VectorDatabaseChecks.kt": "7a0333b85f335b0782836b2093056215f58d592eca0d9472db92eec5c7c147ec",
+    "packages/android/vector/src/androidTest/kotlin/com/federis/edge/vector/VectorDatabaseChecks.kt": "3013bc33f227a49dfcdc57591e046e92371e0e8de80bf151d3eaf622ce857360",
     "packages/android/vector/src/main/AndroidManifest.xml": "343d5be1ac17cdd45d1a2f2ddc616c509290e655869125a9422a96d88aa66066",
     "packages/android/vector/src/main/kotlin/com/federis/edge/vector/AndroidLocalRag.kt": "217738e6c0fb813bf5cf1974780f4d0700e16f69a14c633b8cd1e44b97bb4cbb",
     "packages/android/vector/src/main/kotlin/com/federis/edge/vector/AndroidSemanticMediaSearch.kt": "6d0a4c97bdf04e47ec9ac46f0f5779ca9b9f674ffe09898d79874f7fc779d0c6",
@@ -151,8 +151,8 @@
     "packages/swift/Tests/FederisEdgeSimulatorTests/SimulatorTests.swift": "2d86996c7e53bb4f2b9d30ef5d7dae44cc37920cee0c9e1f7ceb8fdd32b81231",
     "packages/swift/Tests/FederisEdgeTestRunner/main.swift": "11919aee038a65d1680500c59b4b28bb60b8d70f2db19e4034665b9026547345",
     "packages/swift/Tests/FederisEdgeTests/PipelineTests.swift": "0326a6aa82dde9e2489dff9c62bdbaf99e9283dd2da281351e6e08520beb0bbe",
-    "packages/swift/Tests/FederisEdgeTests/SignedLocalTests.swift": "abeefeca986d98011fdc7f0b8e2c5425ba29ba3326535a0d17db419109d88a8a",
-    "packages/swift/Tests/NativeStorageHost/NativeStorageHost.swift": "36a3ff6f10af65754d884c497ba977662fde39a51f7e554864f754164c36da79",
+    "packages/swift/Tests/FederisEdgeTests/SignedLocalTests.swift": "1152ecb0a5b7ca7473af0f14fcfbcb77f0ca5a5b7b693e19682924aa629c5e4d",
+    "packages/swift/Tests/NativeStorageHost/NativeStorageHost.swift": "fb6c23d402c2412b4e1186e866730d82c05f153d99d23d05443e4cb23a492718",
     "packages/swift/Tests/NativeStorageHost/NativeStorageHost.xcodeproj/project.pbxproj": "18c6f9f55679fb7ce7e6a78fcde51c79a5f4dfff28396fc4f494b4638eff1942",
     "packages/swift/Tests/NativeStorageHost/Simulator.entitlements": "70326739412c010e8a61ef64037438694334516be5bba6fdf923493fc617ab14",
     "scripts/check_android_api.py": "c4f2877072e8298f15c428b8bc479840cc470a5b4d0e12961a8c01dde4c3ecf5",
@@ -173,6 +173,8 @@
     "third-party/android.versions.toml": "f7686dcca867acf2cffb9a3f0f7f04cb927b89c6ef81bf6e65b02eceaf3bb52b",
     "third-party/kotlin-guava-LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "third-party/kotlin-gwt-LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "third-party/kotlin-stdlib-NOTICE.md": "28261352367bd500b37f2ee316d60321bbcb6d91ca13a9e35816a1c7c0944d2b"
+    "third-party/kotlin-stdlib-NOTICE.md": "28261352367bd500b37f2ee316d60321bbcb6d91ca13a9e35816a1c7c0944d2b",
+    "packages/swift/Sources/FederisEdge/MediaLibraryEvaluation.swift": "4f894a2affdab5968e78d761e41d956d82295ad6afde78b79285b7630bdca43d",
+    "docs/VIDEO_SEARCH_VS_MOTION_REASONING.md": "322f7b9727942863f865e78c3d013a8d9a243ae38bb6bdb7ba7f74079bfe01b7"
   }
 }
