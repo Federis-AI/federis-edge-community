@@ -102,6 +102,7 @@ val configured = ModelProvisioner(modelsDir).downloadAndConfigure(
 | **Signed policy & anti-rollback** | `PolicyAuthoring`, `SignedPolicyVerifier`, `FederisEdge` | `SwiftSignedPolicyVerifier`, `SignedLocalEdge`, `EncryptedPolicyWatermarkStore` |
 | **Hardware key custody & audit** | `AndroidSecureStores`, `AndroidAuditSigningKeys`, `AuditExportVerifier` | `AppleKeychainVault`, `PlatformSecureStores`, `AppleAuditSigningKeys`, `SwiftAuditSnapshot` |
 | **Guards & resource probes** | `LiteralBlockGuard`, transforming guards, `AndroidRuntimeResourceProbe` | `Guard`, `ScopedTransformingGuard`, `ScopedResourceProbe` |
+| **Accelerator admission & telemetry** | `AndroidAcceleratorDiagnostics`, `AndroidRuntimeResourceProbe` | `ScopedAcceleratorAdmission`, `ScopedRuntimeProvisioning`, `ScopedAcceleratorTelemetry`, `ScopedProcessTelemetry` |
 | **Assistant, JSON & tools** | `EdgeAI` (`generate`, `generateStructured`, `chat`, `chatRemembered`), `ConversationMemory` | `ScopedLocalAssistant`, `ScopedObjectSchema`, `ScopedTool`, `ScopedConversationMemory` |
 | **Permission-scoped external host** | `PermissionScopedHost` example + `HostChecks` | Maps to `ScopedLocalAssistant.chat(prompt:tools:authorize:)` |
 | **Private RAG & vector store** | `LocalRagFeature`, `AndroidVectorDatabase`, `AndroidLocalRag` (SQLite + ACLs) | `ScopedLocalRag`, `ScopedEmbeddingProvider` (encrypted persistent index + ACLs) |
@@ -236,7 +237,7 @@ bash scripts/verify_ios_native_storage_host.sh <available-simulator-UUID>
 | **Android** | `rag` | `com.federis.edge:rag:0.1.0` | Governed document indexing, retrieval, and visual embedding features |
 | **Android** | `vector` | `com.federis.edge:vector:0.1.0` | Encrypted SQLite vector database (`AndroidVectorDatabase`), `AndroidLocalRag`, `DirectMediaSearch`, `AndroidSemanticMediaSearch` |
 | **Android** | `cloud` | `com.federis.edge:cloud:0.1.0` | Explicit opt-in HTTPS cloud broker with short-lived host credentials |
-| **Swift** | `FederisEdge` | `FederisEdge` (SwiftPM) | Full governance, Keychain stores, Hugging Face/verified model intake, assistant, RAG, visual/video/speech, deployment review |
+| **Swift** | `FederisEdge` | `FederisEdge` (SwiftPM) | Full governance, Keychain stores, Hugging Face/verified model intake, assistant, RAG, visual/video/speech, accelerator admission, deployment review |
 
 ---
 
@@ -253,4 +254,4 @@ bash scripts/verify_ios_native_storage_host.sh <available-simulator-UUID>
 
 - **Licensing:** First-party SDK source is copyright AI Arsenal Private Limited and licensed under [PolyForm Small Business 1.0.0](LICENSE) with [additional personal and independent developer permissions](ADDITIONAL_PERMISSIONS.md). Enterprise and non-qualifying commercial uses require a separate commercial license. See [LICENSING.md](LICENSING.md) and [third-party notices](third-party/README.md).
 - **Security:** Never commit credentials, private signing keys, customer data, or unreviewed binary payloads. Report suspected vulnerabilities privately — see [SECURITY.md](SECURITY.md).
-- **Contributing:** External contributions use `git commit -s` (DCO) and the [contributor agreement](CONTRIBUTOR_AGREEMENT.md). See [CONTRIBUTING.md](CONTRIBUTING.md) and the [issue tracker](https://github.com/Federis-AI/federis-edge-community/issues).
+- **Contributing:** External contributions use `git commit -s` (DCO) and the [contributor agreement](CONTRIBUTOR_AGREEMENT.md). See [CONTRIBUTING.md](CONTRIBUTING.md), our [Code of Conduct](CODE_OF_CONDUCT.md), and the [issue tracker](https://github.com/Federis-AI/federis-edge-community/issues).
