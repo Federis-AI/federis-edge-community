@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0-preview.5"><img src="https://img.shields.io/badge/Release-0.1.0--preview.5-00D1FF?style=for-the-badge" alt="Developer Preview 5" /></a>&nbsp;&nbsp;<a href="https://github.com/Federis-AI/federis-edge-sample-app"><img src="https://img.shields.io/badge/Sample_App-Android-34A853?style=for-the-badge&logo=android&logoColor=white" alt="Federis Edge Android Sample App" /></a>
+  <a href="https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0"><img src="https://img.shields.io/badge/Release-0.1.0-00D1FF?style=for-the-badge" alt="Federis Edge 0.1.0" /></a>&nbsp;&nbsp;<a href="https://github.com/Federis-AI/federis-edge-sample-app"><img src="https://img.shields.io/badge/Sample_App-Android-34A853?style=for-the-badge&logo=android&logoColor=white" alt="Federis Edge Android Sample App" /></a>
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
 
 ## Local runtimes & supported integrations
 
-The core community SDK (`0.1.0-preview.5`) stays runtime-independent (no native engine binaries or model weights are bundled in SDK artifacts), so you stay in control of app size and model licenses. Here are the local runtimes and hardware integrations already wired across the ecosystem:
+The core community SDK (`0.1.0`) stays runtime-independent (no native engine binaries or model weights are bundled in SDK artifacts), so you stay in control of app size and model licenses. Here are the local runtimes and hardware integrations already wired across the ecosystem:
 
 | Runtime / Engine | Formats | Where it's set up | Notes |
 | :--- | :--- | :--- | :--- |
@@ -97,7 +97,7 @@ val configured = ModelProvisioner(modelsDir).downloadAndConfigure(
 
 ## What you can build
 
-| Capability | Android (`0.1.0-preview.5`) | Swift / iOS (`FederisEdge`) |
+| Capability | Android (`0.1.0`) | Swift / iOS (`FederisEdge`) |
 | :--- | :--- | :--- |
 | **Signed policy & anti-rollback** | `PolicyAuthoring`, `SignedPolicyVerifier`, `FederisEdge` | `SwiftSignedPolicyVerifier`, `SignedLocalEdge`, `EncryptedPolicyWatermarkStore` |
 | **Hardware key custody & audit** | `AndroidSecureStores`, `AndroidAuditSigningKeys`, `AuditExportVerifier` | `AppleKeychainVault`, `PlatformSecureStores`, `AppleAuditSigningKeys`, `SwiftAuditSnapshot` |
@@ -122,10 +122,10 @@ Explore the official native Android showcase in **[Federis-AI/federis-edge-sampl
 - **Live Policy & Guardrail Gallery:** Test secret blocking, email redaction, purpose/classification rules, size limits, and local-only routing interactively on-device.
 
 ```sh
-# 1. Build the local Maven bundle from this repo (0.1.0-preview.5)
+# 1. Build the local Maven bundle from this repo (0.1.0)
 cd packages/android
 ./gradlew -PfederisDeveloperPreview=true bundleSdk
-export FEDERIS_SDK_MAVEN_REPO="$PWD/build/developer-preview-5/sdk-bundle/maven"
+export FEDERIS_SDK_MAVEN_REPO="$PWD/build/0.1.0/sdk-bundle/maven"
 
 # 2. Verify and run the sample app (clone Federis-AI/federis-edge-sample-app alongside)
 cd ../../../federis-edge-sample-app
@@ -136,7 +136,7 @@ cd ../../../federis-edge-sample-app
 
 ## Quick start
 
-All packages in **Developer Preview 5** track the pinned version **`0.1.0-preview.5`**, so two developers building from this tag get identical bits. [Download Developer Preview 5](https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0-preview.5)
+All packages in **0.1.0** track the pinned version **`0.1.0`**, so two developers building from this tag get identical bits. [Download 0.1.0](https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0)
 
 <details open>
 <summary><b>Android / Kotlin</b> (API 26+, JDK 17, Kotlin 2.4.0)</summary>
@@ -184,7 +184,7 @@ val response = ai.generate("Summarize this maintenance checklist.")
 
 <br/>
 
-1. **Add via Swift Package Manager** in Xcode (`File → Add Package Dependencies…`), enter this repository URL, select exact version **`0.1.0-preview.5`**, and add **`FederisEdge`**.
+1. **Add via Swift Package Manager** in Xcode (`File → Add Package Dependencies…`), enter this repository URL, select exact version **`0.1.0`**, and add **`FederisEdge`**.
 
 2. **Run the signed local pipeline** (no external Swift packages required):
 
@@ -229,13 +229,13 @@ bash scripts/verify_ios_native_storage_host.sh <available-simulator-UUID>
 
 | Platform | Module / Product | Coordinate / Import | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Android** | `core` | `com.federis.edge:core:0.1.0-preview.5` | Signed policies, guards, `FederisEdge`, encrypted stores, audio/image tickets, signed audit export |
-| **Android** | `platform` | `com.federis.edge:platform:0.1.0-preview.5` | Android Keystore key wrapping, atomic encrypted storage, device profiler, bandwidth calibrator, thermal/GPU/resource probes |
-| **Android** | `assistant` | `com.federis.edge:assistant:0.1.0-preview.5` | `EdgeAI`, typed JSON output, host-authorized tool loop, consented `ConversationMemory` |
-| **Android** | `catalog` | `com.federis.edge:catalog:0.1.0-preview.5` | Hugging Face catalog, SHA-256 model provisioner, GGUF inspection, `ModelRecommender`, deployment review & handoff |
-| **Android** | `rag` | `com.federis.edge:rag:0.1.0-preview.5` | Governed document indexing, retrieval, and visual embedding features |
-| **Android** | `vector` | `com.federis.edge:vector:0.1.0-preview.5` | Encrypted SQLite vector database (`AndroidVectorDatabase`), `AndroidLocalRag`, `DirectMediaSearch`, `AndroidSemanticMediaSearch` |
-| **Android** | `cloud` | `com.federis.edge:cloud:0.1.0-preview.5` | Explicit opt-in HTTPS cloud broker with short-lived host credentials |
+| **Android** | `core` | `com.federis.edge:core:0.1.0` | Signed policies, guards, `FederisEdge`, encrypted stores, audio/image tickets, signed audit export |
+| **Android** | `platform` | `com.federis.edge:platform:0.1.0` | Android Keystore key wrapping, atomic encrypted storage, device profiler, bandwidth calibrator, thermal/GPU/resource probes |
+| **Android** | `assistant` | `com.federis.edge:assistant:0.1.0` | `EdgeAI`, typed JSON output, host-authorized tool loop, consented `ConversationMemory` |
+| **Android** | `catalog` | `com.federis.edge:catalog:0.1.0` | Hugging Face catalog, SHA-256 model provisioner, GGUF inspection, `ModelRecommender`, deployment review & handoff |
+| **Android** | `rag` | `com.federis.edge:rag:0.1.0` | Governed document indexing, retrieval, and visual embedding features |
+| **Android** | `vector` | `com.federis.edge:vector:0.1.0` | Encrypted SQLite vector database (`AndroidVectorDatabase`), `AndroidLocalRag`, `DirectMediaSearch`, `AndroidSemanticMediaSearch` |
+| **Android** | `cloud` | `com.federis.edge:cloud:0.1.0` | Explicit opt-in HTTPS cloud broker with short-lived host credentials |
 | **Swift** | `FederisEdge` | `FederisEdge` (SwiftPM) | Full governance, Keychain stores, Hugging Face/verified model intake, assistant, RAG, visual/video/speech, deployment review |
 
 ---

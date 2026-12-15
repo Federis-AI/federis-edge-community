@@ -1,12 +1,12 @@
 # Integrate Federis Edge in your app
 
-The runtime-independent SDK is source-available under PolyForm Small Business 1.0.0 with additional personal and developer permissions. Uses outside these grants require separate commercial rights. Build Android from the tagged source and use the exact tag for Swift Package Manager. [Developer Preview source](https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0-preview.5) · [Third-party notices](../third-party/README.md)
+The runtime-independent SDK is source-available under PolyForm Small Business 1.0.0 with additional personal and developer permissions. Uses outside these grants require separate commercial rights. Build Android from the tagged source and use the exact tag for Swift Package Manager. [0.1.0 release source](https://github.com/Federis-AI/federis-edge-community/releases/tag/0.1.0) · [Third-party notices](../third-party/README.md)
 
 ## Android: two dependencies to get started
 
 Use JDK 17, Gradle 8.14.3, Kotlin 2.4.0, compile SDK 36 and min SDK 26 in the tested configuration. Kotlin 2.4 requires compatible D8/R8 (at least R8 9.1.29); the tested configuration uses AGP 8.13.0 with R8 9.5.23. See [Android's Kotlin compatibility table](https://developer.android.com/build/kotlin-support).
 
-1. From the tagged source, run `./gradlew -PfederisDeveloperPreview=true bundleSdk` in `packages/android`. Copy `packages/android/build/developer-preview-5/sdk-bundle/maven/` into `vendor/federis-edge/maven/` in your app project. Keep the Maven metadata and the source release's `third-party/` notices with the integration.
+1. From the tagged source, run `./gradlew -PfederisDeveloperPreview=true bundleSdk` in `packages/android`. Copy `packages/android/build/0.1.0/sdk-bundle/maven/` into `vendor/federis-edge/maven/` in your app project. Keep the Maven metadata and the source release's `third-party/` notices with the integration.
 2. In the root `settings.gradle.kts`, add the local repository to your existing dependency resolution configuration. Keep plugin repositories in `pluginManagement` separate.
 
 ```kotlin
@@ -27,14 +27,14 @@ In your app module's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.federis.edge:platform:0.1.0-preview.5")
-    implementation("com.federis.edge:assistant:0.1.0-preview.5")
+    implementation("com.federis.edge:platform:0.1.0")
+    implementation("com.federis.edge:assistant:0.1.0")
 }
 ```
 
 Gradle resolves `core`, Kotlin and coroutines automatically; the assistant also resolves Gson and its annotation dependency. Do not copy JARs by hand or disable transitive dependency resolution. Add feature modules only when needed:
 
-| Feature | Dependency (`0.1.0-preview.5` for each) |
+| Feature | Dependency (`0.1.0` for each) |
 | --- | --- |
 | Model discovery and intake | `com.federis.edge:catalog` |
 | Governed retrieval with host embeddings | `com.federis.edge:rag` |
@@ -113,7 +113,7 @@ let package = Package(
 )
 ```
 
-For a remote package, add `https://github.com/Federis-AI/federis-edge-community.git` in Xcode, select the exact version `0.1.0-preview.5` and add the `FederisEdge` product. Review your app's privacy manifest and App Store requirements before distribution. [Xcode package integration](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app)
+For a remote package, add `https://github.com/Federis-AI/federis-edge-community.git` in Xcode, select the exact version `0.1.0` and add the `FederisEdge` product. Review your app's privacy manifest and App Store requirements before distribution. [Xcode package integration](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app)
 
 ## Bringing your own model runtime or cloud provider
 
