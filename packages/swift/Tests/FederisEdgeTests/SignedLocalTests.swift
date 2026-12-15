@@ -666,6 +666,42 @@ func emitSwiftAuditFixture() async throws {
         count += 1; print("PASS Swift explicit signed concurrent admission, two approved calls and third denied before provider")
     }
     do {
+        let artifact = try ScopedModelArtifact(
+            repository: "federis-ai/synthetic-fixture",
+            revision: String(repeating: "a", count: 40),
+            filename: "fixture.gguf",
+            sha256: String(repeating: "b", count: 64),
+            license: "Apache-2.0",
+            byteCount: 1024,
+            format: .gguf
+        )
+        let reviewed = ScopedModelReview(artifact: artifact, licenseReviewed: true, localRuntimeReviewed: true)
+        let unreviewed = ScopedModelReview(artifact: artifact, licenseReviewed: false, localRuntimeReviewed: true)
+        let runtime = try ScopedRuntimeProvisioning(runtimeID: "apple-metal", runtimeRevision: "rev-1", provisioned: true, supportedBackends: [.cpu, .gpu, .npu])
+        let unprovisioned = try ScopedRuntimeProvisioning(runtimeID: "apple-metal", runtimeRevision: "rev-1", provisioned: false, supportedBackends: [.cpu, .gpu])
+
+        assertEqual(try ScopedAcceleratorAdmission.requireAdmitted(routeID: "local", requestedBackend: .gpu, review: reviewed, runtime: runtime), .gpu)
+
+        let unreviewedDecision = try ScopedAcceleratorAdmission.assess(routeID: "local", requestedBackend: .gpu, review: unreviewed, runtime: runtime)
+        assertEqual(unreviewedDecision.admitted, false)
+        assertEqual(unreviewedDecision.denialReason, .policyDenied)
+
+        let unprovisionedDecision = try ScopedAcceleratorAdmission.assess(routeID: "local", requestedBackend: .gpu, review: reviewed, runtime: unprovisioned)
+        assertEqual(unprovisionedDecision.admitted, false)
+        assertEqual(unprovisionedDecision.denialReason, .providerUnavailable)
+
+        let unsupportedDecision = try ScopedAcceleratorAdmission.assess(routeID: "local", requestedBackend: .vulkan, review: reviewed, runtime: runtime, fallbackBackend: .cpu)
+        assertEqual(unsupportedDecision.admitted, false)
+        assertEqual(unsupportedDecision.denialReason, .providerUnavailable)
+        assertEqual(unsupportedDecision.fallbackBackend, .cpu)
+
+        let footprint = ScopedProcessTelemetry.currentMemoryFootprintBytes()
+        assertEqual(footprint > 0, true)
+        assertEqual(ScopedProcessTelemetry.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 0.5), 3.0)
+        assertEqual(ScopedProcessTelemetry.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 0.95), 5.0)
+        count += 1; print("PASS Swift accelerator route admission, unreviewed/unprovisioned denial, unsupported fallback and telemetry")
+    }
+    do {
         let controller = ScopedSpeechSessionController()
         let pcm = Data(repeating: 1, count: 1600)
         await denied(.policyDenied) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .denied, consent: true) }
