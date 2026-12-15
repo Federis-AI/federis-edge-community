@@ -148,7 +148,7 @@ private suspend fun test(name: String, action: suspend (Fixture) -> Unit) {
 private suspend fun rolloutDraft(revision: Long, artifactByte: String = "b", profile: String = "test-profile",
     limits: Limits = Limits(), assurance: Assurance = Assurance.PLATFORM_VERIFIED,
     acceptance: DeploymentAcceptance = DeploymentAcceptance(), delayMs: Long = 0,
-    exerciseExampleAgainst: LocalDeploymentDraft? = null, policyLifetimeMs: Long = 60_000): LocalDeploymentDraft {
+    exerciseExampleAgainst: LocalDeploymentDraft? = null, policyLifetimeMs: Long = 60_000, runtime: String = "fake-v1"): LocalDeploymentDraft {
     val f = Fixture()
     try {
         val artifact = ModelArtifact("test/model", artifactByte.repeat(40), "model.gguf", 100, artifactByte.repeat(64), "test-license", false,
@@ -161,7 +161,7 @@ private suspend fun rolloutDraft(revision: Long, artifactByte: String = "b", pro
         val sdk = f.sdk(p, feature.configuration(), providers = mapOf("runtime" to provider))
         try {
             val suite = LocalEvaluationSuite("test-suite", 1, listOf(EvaluationCase("one", "synthetic", EvaluationExpectation.ExactText("approved"))))
-            val env = EvaluationEnvironment(profile, "fake-v1", artifact.sha256, EvaluationEvidence.HOST_REPORTED_PHYSICAL_MODEL)
+            val env = EvaluationEnvironment(profile, runtime, artifact.sha256, EvaluationEvidence.HOST_REPORTED_PHYSICAL_MODEL)
             val reports = List(acceptance.minimumRuns) { LocalModelEvaluation.run(sdk, feature, suite, env) }
             val result = LocalDeploymentReview.draft(feature, p, artifact, review, suite, env, reports, acceptance)
             check(provider.calls.get() == acceptance.minimumRuns && result.status == DeploymentReviewStatus.READY_FOR_OWNER_REVIEW)
@@ -488,6 +488,37 @@ fun main(args: Array<String>) = runBlocking {
         delay(maxOf(0, candidate.policyExpiresAtMillis - System.currentTimeMillis() + 10))
         val result = LocalDeploymentRegression.compare(baseline, candidate, 30_000)
         check(result.status == DeploymentRegressionStatus.CANDIDATE_POLICY_NOT_CURRENT && result.candidate == null)
+    }
+    test("rollout handoff binds baseline and candidate model, runtime, policy and device identities") { _ ->
+        fun section(json: String, name: String, next: String) = json.substringAfter("\"$name\":{").substringBefore("\"$next\":")
+        fun changes(json: String) = json.substringAfter("\"identityChanges\":").substringBefore("]") + "]"
+        fun file(a: LocalDeploymentDraft, b: LocalDeploymentDraft) = LocalDeploymentHandoff.exportComparison(a, b, 30_000, true).toString(Charsets.UTF_8)
+        val baseline = rolloutDraft(1)
+        val modelChange = file(baseline, rolloutDraft(2, "c"))
+        val base = section(modelChange, "approvedBaseline", "candidateEvidence"); val cand = modelChange.substringAfter("\"candidateEvidence\":{")
+        check(base.contains("b".repeat(64)) && !base.contains("c".repeat(64)) && cand.contains("c".repeat(64)) && !cand.contains("b".repeat(64)))
+        check(base.contains("\"runtimeRevision\":\"fake-v1\"") && base.contains("\"deviceProfile\":\"test-profile\"") && base.contains("\"policySha256\":\"${baseline.policyDigest}\""))
+        check(modelChange.contains("\"status\":\"READY_FOR_OWNER_REVIEW\"") && changes(modelChange) == "[\"model\",\"policy\"]")
+        check(changes(file(baseline, rolloutDraft(2, limits = Limits(maxOutputTokens = 256)))) == "[\"policy\"]")
+        val runtime = file(baseline, rolloutDraft(2, runtime = "fake-v2"))
+        check(changes(runtime) == "[\"runtime\",\"policy\"]" && runtime.substringAfter("\"candidateEvidence\":{").contains("\"runtimeRevision\":\"fake-v2\""))
+        val device = file(baseline, rolloutDraft(2, "c", profile = "other-device"))
+        check(changes(device) == "[\"model\",\"policy\",\"device\"]" && device.contains("\"status\":\"INCOMPATIBLE_SCOPE\"") && !device.contains("candidateForOwnerReview"))
+        val many = DeploymentAcceptance(minimumRuns = 32)
+        check(LocalDeploymentHandoff.exportComparison(rolloutDraft(1, acceptance = many), rolloutDraft(2, "c", acceptance = many), 30_000, true).size <= LocalDeploymentHandoff.MAX_BYTES)
+    }
+    test("rollout handoff is produced only after consent to an exact metadata summary") { _ ->
+        val baseline = rolloutDraft(1); val slow = rolloutDraft(2, "c", delayMs = 750)
+        val seen = mutableListOf<com.federis.edge.examples.RolloutHandoffSummary>(); val delivered = mutableListOf<ByteArray>()
+        val sink = com.federis.edge.examples.RolloutHandoffDestination { delivered += it }
+        val declined = com.federis.edge.examples.handOffRolloutReview(baseline, slow, 0, { seen += it; false }, sink)
+        check(!declined.delivered && delivered.isEmpty() && declined.status == DeploymentRegressionStatus.LATENCY_REGRESSION)
+        check(seen.single().let { it.baselineModelSha256 == "b".repeat(64) && it.candidateModelSha256 == "c".repeat(64) &&
+            it.baselinePolicyRevision == 1L && it.candidatePolicyRevision == 2L && it.deviceProfile == "test-profile" && it.baselineRuns == 2 && it.candidateRuns == 2 })
+        check(!com.federis.edge.examples.handOffRolloutReview(baseline, slow, 0, { error("dialog crashed") }, sink).delivered && delivered.isEmpty())
+        val held = com.federis.edge.examples.handOffRolloutReview(baseline, slow, 0, { true }, sink)
+        check(held.delivered && delivered.single().toString(Charsets.UTF_8).let { it.contains("\"status\":\"LATENCY_REGRESSION\"") && it.contains("\"reviewOnly\":true") && !it.contains("candidateForOwnerReview") })
+        fails(Reason.POLICY_DENIED) { LocalDeploymentHandoff.exportComparison(baseline, slow, 0, false) }
     }
     test("deployment evaluation binds current verified bytes and drops evidence across policy update") { f ->
         val feature = LocalFeature(Route("local", "runtime", "model", ProviderKind.LOCAL), "demo", "public")
