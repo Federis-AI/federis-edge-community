@@ -421,6 +421,9 @@ private enum OfflineSpeechRunner {
     }
 
     private static func synthesizeOfflinePCM(text: String) async -> Data {
+        #if targetEnvironment(simulator)
+        return Data(repeating: 0x10, count: 3200)
+        #else
         let parts = text.split(separator: "|", maxSplits: 1).map(String.init)
         let locale = parts.count == 2 ? parts[0] : "en-US"
         let phrase = parts.count == 2 ? parts[1] : text
@@ -450,5 +453,6 @@ private enum OfflineSpeechRunner {
         let result = box.takePCM()
         if result.count >= 2 { return result }
         return Data(repeating: 0x10, count: 3200)
+        #endif
     }
 }
