@@ -148,7 +148,7 @@ private suspend fun test(name: String, action: suspend (Fixture) -> Unit) {
 private suspend fun rolloutDraft(revision: Long, artifactByte: String = "b", profile: String = "test-profile",
     limits: Limits = Limits(), assurance: Assurance = Assurance.PLATFORM_VERIFIED,
     acceptance: DeploymentAcceptance = DeploymentAcceptance(), delayMs: Long = 0,
-    exerciseExampleAgainst: LocalDeploymentDraft? = null, policyLifetimeMs: Long = 60_000): LocalDeploymentDraft {
+    exerciseExampleAgainst: LocalDeploymentDraft? = null, policyLifetimeMs: Long = 60_000, runtime: String = "fake-v1"): LocalDeploymentDraft {
     val f = Fixture()
     try {
         val artifact = ModelArtifact("test/model", artifactByte.repeat(40), "model.gguf", 100, artifactByte.repeat(64), "test-license", false,
@@ -161,7 +161,7 @@ private suspend fun rolloutDraft(revision: Long, artifactByte: String = "b", pro
         val sdk = f.sdk(p, feature.configuration(), providers = mapOf("runtime" to provider))
         try {
             val suite = LocalEvaluationSuite("test-suite", 1, listOf(EvaluationCase("one", "synthetic", EvaluationExpectation.ExactText("approved"))))
-            val env = EvaluationEnvironment(profile, "fake-v1", artifact.sha256, EvaluationEvidence.HOST_REPORTED_PHYSICAL_MODEL)
+            val env = EvaluationEnvironment(profile, runtime, artifact.sha256, EvaluationEvidence.HOST_REPORTED_PHYSICAL_MODEL)
             val reports = List(acceptance.minimumRuns) { LocalModelEvaluation.run(sdk, feature, suite, env) }
             val result = LocalDeploymentReview.draft(feature, p, artifact, review, suite, env, reports, acceptance)
             check(provider.calls.get() == acceptance.minimumRuns && result.status == DeploymentReviewStatus.READY_FOR_OWNER_REVIEW)
@@ -328,6 +328,52 @@ fun main(args: Array<String>) = runBlocking {
         val sdk = f.sdk(config = feature.configuration(), providers = feature.providers())
         denied(com.federis.edge.examples.describeLocalImage(feature, sdk, 1, 1, ByteArray(3), true), Reason.GUARD_BLOCKED); sdk.close()
     }
+    test("image upscale releases guarded pixels only through signed pipeline with opaque text tickets") { f ->
+        val fixedPolicy = policy(); val route = Route("local", "runtime", "model", ProviderKind.LOCAL); var inputs = 0; var outputs = 0; var calls = 0; val seen = mutableListOf<String>()
+        val feature = com.federis.edge.examples.GovernedImageUpscale(route, "demo", "public", 2, ImageContentGuard { inputs++; true },
+            com.federis.edge.examples.ImageOutputGuard { s, o -> outputs++; check(s.width == 1 && o.width == 2); true },
+            com.federis.edge.examples.LocalImageUpscaleRuntime { i, k, l -> calls++; com.federis.edge.examples.NearestNeighbourUpscaleRuntime.upscale(i, k, l) })
+        val text = mapOf("input" to ProbeGuard("input") { seen += it; GuardDecision.Permit }, "output" to ProbeGuard("output") { seen += it; GuardDecision.Permit })
+        val sdk = f.sdk(policy = fixedPolicy, config = feature.configuration(), providers = feature.providers(), guards = text)
+        fails(Reason.CONFIG_INVALID) { com.federis.edge.examples.GovernedImageUpscale(route, "demo", "public", 1, ImageContentGuard { true }, com.federis.edge.examples.ImageOutputGuard { _, _ -> true }, com.federis.edge.examples.NearestNeighbourUpscaleRuntime) }
+        fails(Reason.POLICY_DENIED) { feature.upscale(sdk, Rgb24Image(1, 1, byteArrayOf(1, 2, 3)), false) }
+        fails(Reason.RESOURCE_LIMIT) { feature.upscale(sdk, Rgb24Image(600, 1, ByteArray(1800)), true) }
+        check(inputs == 0 && calls == 0 && sdk.exportAudit(true).isEmpty())
+        val result = feature.upscale(sdk, Rgb24Image(1, 1, byteArrayOf(1, 2, 3)), true) as com.federis.edge.examples.ImageCompletion.Approved
+        check(result.image.width == 2 && result.image.height == 2 && result.image.pixels.contentEquals(ByteArray(12) { (it % 3 + 1).toByte() }))
+        check(inputs == 1 && outputs == 1 && calls == 1 && seen.size == 2 && seen[0].startsWith("image-in-") && seen[1].startsWith("image-out-"))
+        check(sdk.exportAudit(true).map { it.stage to it.reason } == listOf("preflight" to "ALLOWED", "terminal" to "ALLOWED"))
+        denied(sdk.generate(Request("image-in-forged", "demo", "public")), Reason.POLICY_DENIED); sdk.close()
+        val different = f.sdk(policy = fixedPolicy, config = feature.configuration(), audit = EncryptedAuditStore(f.encrypted("upscale-other")))
+        fails(Reason.POLICY_DENIED) { feature.upscale(different, Rgb24Image(1, 1, ByteArray(3)), true) }; different.close()
+    }
+    test("image upscale denials are audited and never release generated pixels") { f ->
+        val fixedPolicy = policy(); val route = Route("local", "runtime", "model", ProviderKind.LOCAL); val image = Rgb24Image(1, 1, ByteArray(3))
+        suspend fun outcome(name: String, input: ImageContentGuard = ImageContentGuard { true },
+                            output: com.federis.edge.examples.ImageOutputGuard = com.federis.edge.examples.ImageOutputGuard { _, _ -> true },
+                            runtime: com.federis.edge.examples.LocalImageUpscaleRuntime = com.federis.edge.examples.NearestNeighbourUpscaleRuntime,
+                            textOutput: GuardDecision = GuardDecision.Permit, limits: Limits = Limits()): Reason {
+            val feature = com.federis.edge.examples.GovernedImageUpscale(route, "demo", "public", 2, input, output, runtime, limits)
+            val sdk = f.sdk(policy = fixedPolicy, config = feature.configuration(), providers = feature.providers(), audit = EncryptedAuditStore(f.encrypted(name)),
+                guards = mapOf("input" to ProbeGuard("input"), "output" to ProbeGuard("output") { textOutput }))
+            try {
+                val result = feature.upscale(sdk, image, true)
+                check(result is com.federis.edge.examples.ImageCompletion.Denied) { "$name released pixels" }
+                check(sdk.exportAudit(true).last().let { it.stage == "terminal" && it.reason == result.reason.name })
+                return result.reason
+            } finally { sdk.close() }
+        }
+        var runs = 0; var outputChecks = 0
+        check(outcome("in-block", input = ImageContentGuard { false }, runtime = { _, _, _ -> runs++; error("must not run") }) == Reason.GUARD_BLOCKED && runs == 0)
+        check(outcome("in-fail", input = ImageContentGuard { error("guard detail") }) == Reason.GUARD_UNAVAILABLE)
+        check(outcome("out-block", output = { _, _ -> outputChecks++; false }) == Reason.GUARD_BLOCKED && outputChecks == 1)
+        check(outcome("out-fail", output = { _, _ -> error("guard detail") }) == Reason.GUARD_UNAVAILABLE)
+        check(outcome("dims", runtime = { i, _, _ -> i }, output = { _, _ -> outputChecks++; true }) == Reason.RESOURCE_LIMIT && outputChecks == 1)
+        check(outcome("runtime", runtime = { _, _, _ -> error("sensitive runtime detail") }) == Reason.PROVIDER_UNAVAILABLE)
+        check(outcome("text-out", textOutput = GuardDecision.Block) == Reason.GUARD_BLOCKED)
+        check(outcome("deadline", limits = Limits(timeoutMs = 50), runtime = { _, _, _ -> delay(5_000); error("must be cancelled") },
+            output = { _, _ -> outputChecks++; true }) == Reason.DEADLINE_EXCEEDED && outputChecks == 1)
+    }
     test("compiled model evaluation recipe runs governed public synthetic cases without raw report content") { f ->
         f.provider.text = "apple"; val feature = LocalFeature(Route("local", "runtime", "model", ProviderKind.LOCAL), "demo", "public")
         val sdk = f.sdk(config = feature.configuration(), guards = mapOf("input" to ProbeGuard("input") { if (it.contains("synthetic-blocked-case")) GuardDecision.Block else GuardDecision.Permit }, "output" to ProbeGuard("output")))
@@ -442,6 +488,37 @@ fun main(args: Array<String>) = runBlocking {
         delay(maxOf(0, candidate.policyExpiresAtMillis - System.currentTimeMillis() + 10))
         val result = LocalDeploymentRegression.compare(baseline, candidate, 30_000)
         check(result.status == DeploymentRegressionStatus.CANDIDATE_POLICY_NOT_CURRENT && result.candidate == null)
+    }
+    test("rollout handoff binds baseline and candidate model, runtime, policy and device identities") { _ ->
+        fun section(json: String, name: String, next: String) = json.substringAfter("\"$name\":{").substringBefore("\"$next\":")
+        fun changes(json: String) = json.substringAfter("\"identityChanges\":").substringBefore("]") + "]"
+        fun file(a: LocalDeploymentDraft, b: LocalDeploymentDraft) = LocalDeploymentHandoff.exportComparison(a, b, 30_000, true).toString(Charsets.UTF_8)
+        val baseline = rolloutDraft(1)
+        val modelChange = file(baseline, rolloutDraft(2, "c"))
+        val base = section(modelChange, "approvedBaseline", "candidateEvidence"); val cand = modelChange.substringAfter("\"candidateEvidence\":{")
+        check(base.contains("b".repeat(64)) && !base.contains("c".repeat(64)) && cand.contains("c".repeat(64)) && !cand.contains("b".repeat(64)))
+        check(base.contains("\"runtimeRevision\":\"fake-v1\"") && base.contains("\"deviceProfile\":\"test-profile\"") && base.contains("\"policySha256\":\"${baseline.policyDigest}\""))
+        check(modelChange.contains("\"status\":\"READY_FOR_OWNER_REVIEW\"") && changes(modelChange) == "[\"model\",\"policy\"]")
+        check(changes(file(baseline, rolloutDraft(2, limits = Limits(maxOutputTokens = 256)))) == "[\"policy\"]")
+        val runtime = file(baseline, rolloutDraft(2, runtime = "fake-v2"))
+        check(changes(runtime) == "[\"runtime\",\"policy\"]" && runtime.substringAfter("\"candidateEvidence\":{").contains("\"runtimeRevision\":\"fake-v2\""))
+        val device = file(baseline, rolloutDraft(2, "c", profile = "other-device"))
+        check(changes(device) == "[\"model\",\"policy\",\"device\"]" && device.contains("\"status\":\"INCOMPATIBLE_SCOPE\"") && !device.contains("candidateForOwnerReview"))
+        val many = DeploymentAcceptance(minimumRuns = 32)
+        check(LocalDeploymentHandoff.exportComparison(rolloutDraft(1, acceptance = many), rolloutDraft(2, "c", acceptance = many), 30_000, true).size <= LocalDeploymentHandoff.MAX_BYTES)
+    }
+    test("rollout handoff is produced only after consent to an exact metadata summary") { _ ->
+        val baseline = rolloutDraft(1); val slow = rolloutDraft(2, "c", delayMs = 750)
+        val seen = mutableListOf<com.federis.edge.examples.RolloutHandoffSummary>(); val delivered = mutableListOf<ByteArray>()
+        val sink = com.federis.edge.examples.RolloutHandoffDestination { delivered += it }
+        val declined = com.federis.edge.examples.handOffRolloutReview(baseline, slow, 0, { seen += it; false }, sink)
+        check(!declined.delivered && delivered.isEmpty() && declined.status == DeploymentRegressionStatus.LATENCY_REGRESSION)
+        check(seen.single().let { it.baselineModelSha256 == "b".repeat(64) && it.candidateModelSha256 == "c".repeat(64) &&
+            it.baselinePolicyRevision == 1L && it.candidatePolicyRevision == 2L && it.deviceProfile == "test-profile" && it.baselineRuns == 2 && it.candidateRuns == 2 })
+        check(!com.federis.edge.examples.handOffRolloutReview(baseline, slow, 0, { error("dialog crashed") }, sink).delivered && delivered.isEmpty())
+        val held = com.federis.edge.examples.handOffRolloutReview(baseline, slow, 0, { true }, sink)
+        check(held.delivered && delivered.single().toString(Charsets.UTF_8).let { it.contains("\"status\":\"LATENCY_REGRESSION\"") && it.contains("\"reviewOnly\":true") && !it.contains("candidateForOwnerReview") })
+        fails(Reason.POLICY_DENIED) { LocalDeploymentHandoff.exportComparison(baseline, slow, 0, false) }
     }
     test("deployment evaluation binds current verified bytes and drops evidence across policy update") { f ->
         val feature = LocalFeature(Route("local", "runtime", "model", ProviderKind.LOCAL), "demo", "public")

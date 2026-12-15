@@ -1,0 +1,12 @@
+[1797231741134] baseline: READY_FOR_OWNER_REVIEW
+[1797231750052] candidateModelDowngrade: FAILED_EVIDENCE
+[1797231775102] candidateRuntimeChange: READY_FOR_OWNER_REVIEW
+[1797231775108] regressionStrict: LATENCY_REGRESSION
+[1797231775108] regressionTolerant: READY_FOR_OWNER_REVIEW
+[1797231775108] regressionMissingCandidate: MISSING_REVIEW
+[1797231799947] staleAcrossPolicyUpdate: INCOMPATIBLE_EVIDENCE
+[1797231875448] staleExpiredCandidate: CANDIDATE_POLICY_NOT_CURRENT
+[1797231897737] recovery: READY_FOR_OWNER_REVIEW
+[1797231897741] handoff summary: RolloutHandoffSummary(status=LATENCY_REGRESSION, deviceProfile=motorola-edge-70-fusion.android-16.w2we36-56-98-19, baselinePolicyRevision=1, candidatePolicyRevision=3, baselineModelSha256=decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33, candidateModelSha256=decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33, baselineRuntime=llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t4, candidateRuntime=llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t2, baselineRuns=3, candidateRuns=3)
+[1797231897754] handoff: LATENCY_REGRESSION
+[1797231897768] RESULTS /data/local/tmp/federis-rollout/work-1797231718579/results.json

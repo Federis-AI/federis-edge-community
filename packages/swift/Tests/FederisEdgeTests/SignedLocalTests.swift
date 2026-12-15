@@ -701,5 +701,54 @@ func emitSwiftAuditFixture() async throws {
         assertEqual(ScopedProcessTelemetry.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 0.95), 5.0)
         count += 1; print("PASS Swift accelerator route admission, unreviewed/unprovisioned denial, unsupported fallback and telemetry")
     }
+    do {
+        let controller = ScopedSpeechSessionController()
+        let pcm = Data(repeating: 1, count: 1600)
+        await denied(.policyDenied) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .denied, consent: true) }
+        await denied(.policyDenied) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .granted, consent: false) }
+        await denied(.resourceLimit) { _ = try await controller.captureBounded(pcmBytes: Data(repeating: 1, count: 480_002), permission: .granted, consent: true) }
+        await controller.simulateInterruption()
+        await denied(.cancelled) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .granted, consent: true) }
+        assertEqual(await controller.hasBufferedAudio, false)
+        await controller.cleanup()
+        assertEqual(await controller.cleanedUp, true)
+
+        let werExact = ScopedSpeechQualityMetrics.wordErrorRate(reference: "hello world", hypothesis: "Hello, world!")
+        let werOneSub = ScopedSpeechQualityMetrics.wordErrorRate(reference: "hola mundo", hypothesis: "hola amigo")
+        assertEqual(werExact, 0.0)
+        assertEqual(werOneSub, 0.5)
+        assertEqual(ScopedSpeechQualityMetrics.characterErrorRate(reference: "bonjour", hypothesis: "bonjour"), 0.0)
+
+        let f = SignedFixture(); defer { f.cleanup() }
+        let fTts = SignedFixture(); defer { fTts.cleanup() }
+        let asr = try ScopedLocalMediaFeature(route: "local", providerID: "fake", modelID: "fake-model", purpose: "demo", classification: "public", kind: .audio,
+            guardMedia: { _ in true },
+            runtime: { attachment, _ in
+                if case .audio(let audio) = attachment {
+                    let tag = audio.bytes.first ?? 0
+                    let text = tag == 1 ? "status check complete" : (tag == 2 ? "verificacion completa" : "controle termine")
+                    return ScopedMediaText(text: text, outputTokens: 3)
+                }
+                throw EdgeError.configInvalid
+            })
+        let tts = try ScopedSpeechSynthesisFeature(route: "local", providerID: "fake", modelID: "fake-model", purpose: "demo", classification: "public",
+            guardAudio: { _ in true },
+            runtime: { _, _ in try ScopedPCM16Audio(Data(repeating: 2, count: 3200)) })
+        let edgeAsr = try await SignedLocalEdge.initialize(bundle: f.bundle(), verifier: f.verifier(), provider: asr.provider, identity: Scope(assurance: .platformVerified), resources: Resources(), guards: ["input": Check(), "output": Check()], audit: f.store())
+        let edgeTts = try await SignedLocalEdge.initialize(bundle: fTts.bundle(), verifier: fTts.verifier(), provider: tts.provider, identity: Scope(assurance: .platformVerified), resources: Resources(), guards: ["input": Check(), "output": Check()], audit: fTts.store())
+
+        let fixtures: [(String, UInt8, String)] = [("en-US", 1, "status check complete"), ("es-ES", 2, "verificacion completa"), ("fr-FR", 3, "controle termine")]
+        for (locale, marker, expected) in fixtures {
+            let captured = try await controller.captureBounded(pcmBytes: Data(repeating: marker, count: 1600), permission: .granted, consent: true)
+            let asrRes = try await asr.submit(.audio(captured), consent: true, edge: edgeAsr)
+            assertEqual(ScopedSpeechQualityMetrics.wordErrorRate(reference: expected, hypothesis: asrRes.text), 0.0)
+            let ttsAudio = try await tts.synthesize("\(locale): \(expected)", consent: true, edge: edgeTts)
+            assertEqual(ttsAudio.bytes.count, 3200)
+        }
+        await controller.cleanup()
+        assertEqual(await controller.hasBufferedAudio, false)
+        assertEqual(await controller.cleanedUp, true)
+        count += 1; print("PASS Swift offline multilingual speech: permission, consent, interruption, bounded capture, WER/CER and cleanup")
+    }
     return count
 }
