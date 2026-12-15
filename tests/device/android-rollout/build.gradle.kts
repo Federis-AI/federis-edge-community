@@ -2,7 +2,7 @@ plugins { kotlin("jvm") version "2.4.0" }
 kotlin { jvmToolchain(17) }
 val sdk = "../../../packages/android"
 dependencies {
-    implementation(files("$sdk/core/build/libs/core-0.1.0-preview.5.jar", "$sdk/catalog/build/libs/catalog-0.1.0-preview.5.jar"))
+    implementation(files("$sdk/core/build/libs/core-0.1.0.jar", "$sdk/catalog/build/libs/catalog-0.1.0.jar"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("com.google.code.gson:gson:2.14.0")
 }

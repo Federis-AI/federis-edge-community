@@ -10,11 +10,11 @@ val developerPreview = providers.gradleProperty("federisDeveloperPreview").orNul
 val modules = listOf("core", "platform", "cloud", "catalog", "rag", "vector", "assistant") +
     if (developerPreview) emptyList() else listOf("litert")
 if (developerPreview) {
-    layout.buildDirectory.set(layout.projectDirectory.dir("build/developer-preview-5"))
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/0.1.0"))
 }
 allprojects {
     group = "com.federis.edge"
-    version = if (developerPreview) "0.1.0-preview.5" else "0.1.0-dev"
+    version = if (developerPreview) "0.1.0" else "0.1.0-dev"
 }
 
 run {
