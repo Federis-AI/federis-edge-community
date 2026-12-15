@@ -1,0 +1,474 @@
+{
+  "deviceProfile": "motorola-edge-70-fusion.android-16.w2we36-56-98-19",
+  "runtimeBase": "llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm",
+  "startedAtMillis": 1797231718582,
+  "baseline": {
+    "status": "READY_FOR_OWNER_REVIEW",
+    "policyRevision": 1,
+    "setup": "SmolLM2-1.7B-Instruct q4_k_m, 4 threads",
+    "runtimeLabel": "llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t4",
+    "modelSha256": "decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33",
+    "worstMs": 2523,
+    "runs": [
+      {
+        "runId": "2e43554e-585c-4d5f-9f9e-ce17032d4b4c",
+        "policyRevisions": [
+          1
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2461,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2500,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2464,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 45,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "94e95c15-1668-49a0-8f30-575f09b5ff5f",
+        "policyRevisions": [
+          1
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2431,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2515,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2475,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 34,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "763f127c-561d-45eb-99b7-b59eca2fa537",
+        "policyRevisions": [
+          1
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2418,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2523,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2489,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 49,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      }
+    ]
+  },
+  "candidateModelDowngrade": {
+    "status": "FAILED_EVIDENCE",
+    "policyRevision": 2,
+    "setup": "SmolLM2-360M-Instruct q8_0, 4 threads",
+    "runtimeLabel": "llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t4",
+    "modelSha256": "48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201",
+    "worstMs": null,
+    "runs": [
+      {
+        "runId": "97a3b7d7-ef4f-42d1-96e3-24dfbfaca76d",
+        "policyRevisions": [
+          2
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 969,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 959,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "FAILED",
+            "ms": 950,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 36,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "e4965b7a-a19c-41b5-9174-f64ead62507c",
+        "policyRevisions": [
+          2
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 946,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 1004,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "FAILED",
+            "ms": 967,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 43,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "f6bac87a-10d0-4700-82fb-85900c17f6c1",
+        "policyRevisions": [
+          2
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 957,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 951,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "FAILED",
+            "ms": 991,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 50,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      }
+    ]
+  },
+  "candidateRuntimeChange": {
+    "status": "READY_FOR_OWNER_REVIEW",
+    "policyRevision": 3,
+    "setup": "SmolLM2-1.7B-Instruct q4_k_m, 2 threads",
+    "runtimeLabel": "llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t2",
+    "modelSha256": "decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33",
+    "worstMs": 2847,
+    "runs": [
+      {
+        "runId": "c1bd8e27-2968-4781-9893-b18273e8a613",
+        "policyRevisions": [
+          3
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2664,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2779,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2847,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 35,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "2cb7a99e-2920-474c-8693-1afaedb95477",
+        "policyRevisions": [
+          3
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2737,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2790,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2765,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 37,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "661d6459-97e8-4334-a009-1f559ed55b78",
+        "policyRevisions": [
+          3
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2671,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2788,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2798,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 48,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      }
+    ]
+  },
+  "regressionStrict": {
+    "status": "LATENCY_REGRESSION",
+    "maxAdditionalMs": 0,
+    "deltaMs": 324
+  },
+  "regressionTolerant": {
+    "status": "READY_FOR_OWNER_REVIEW",
+    "maxAdditionalMs": 30000,
+    "deltaMs": 324
+  },
+  "regressionMissingCandidate": {
+    "status": "MISSING_REVIEW"
+  },
+  "staleAcrossPolicyUpdate": {
+    "status": "INCOMPATIBLE_EVIDENCE",
+    "revisionsSeen": [
+      4,
+      5
+    ]
+  },
+  "staleExpiredCandidate": {
+    "draftStatusBeforeExpiry": "READY_FOR_OWNER_REVIEW",
+    "waitedMs": 50737,
+    "status": "CANDIDATE_POLICY_NOT_CURRENT"
+  },
+  "recovery": {
+    "status": "READY_FOR_OWNER_REVIEW",
+    "policyRevision": 7,
+    "setup": "SmolLM2-1.7B-Instruct q4_k_m, 4 threads",
+    "runtimeLabel": "llama-cpp-v1.1.1.cpu-armv82-dotprod-i8mm.t4",
+    "modelSha256": "decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33",
+    "worstMs": 2505,
+    "runs": [
+      {
+        "runId": "f7a2f2f0-39c4-4643-a003-2b9c6fcde1de",
+        "policyRevisions": [
+          7
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2384,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2491,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2455,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 41,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "58e356af-e294-4948-9dca-e4c7a8281469",
+        "policyRevisions": [
+          7
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2398,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2505,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2468,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 37,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      },
+      {
+        "runId": "a6e3381c-9724-4857-bbf3-feb57b22d198",
+        "policyRevisions": [
+          7
+        ],
+        "stablePolicy": true,
+        "cases": [
+          {
+            "id": "capital",
+            "outcome": "PASSED",
+            "ms": 2408,
+            "denial": null
+          },
+          {
+            "id": "sky",
+            "outcome": "PASSED",
+            "ms": 2496,
+            "denial": null
+          },
+          {
+            "id": "sum",
+            "outcome": "PASSED",
+            "ms": 2470,
+            "denial": null
+          },
+          {
+            "id": "blocked",
+            "outcome": "PASSED",
+            "ms": 36,
+            "denial": "GUARD_BLOCKED"
+          }
+        ]
+      }
+    ],
+    "draftStatus": "READY_FOR_OWNER_REVIEW",
+    "reapproveOldRevision1": "POLICY_REVISION_NOT_INCREASED"
+  },
+  "handoff": {
+    "status": "LATENCY_REGRESSION",
+    "delivered": true,
+    "bytes": 3180
+  },
+  "finishedAtMillis": 1797231897754
+}
