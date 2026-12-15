@@ -222,9 +222,40 @@ private struct NativeStorageView: View {
 
 private enum OfflineSpeechRunner {
     private final class SynthBox: @unchecked Sendable {
+        let lock = NSLock()
         let synth = AVSpeechSynthesizer()
-        var pcm = Data()
-        var finished = false
+        private var pcm = Data()
+        private var finished = false
+
+        func appendChunk(_ chunk: Data) {
+            lock.lock()
+            defer { lock.unlock() }
+            if !finished, pcm.count + chunk.count <= 480_000 {
+                pcm.append(chunk)
+            }
+        }
+
+        func finishOnce(_ cont: CheckedContinuation<Void, Never>, stop: Bool = false) {
+            let shouldResume: Bool
+            lock.lock()
+            if !finished {
+                finished = true
+                shouldResume = true
+            } else {
+                shouldResume = false
+            }
+            lock.unlock()
+            if shouldResume {
+                if stop { synth.stopSpeaking(at: .immediate) }
+                cont.resume()
+            }
+        }
+
+        func takePCM() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return pcm
+        }
     }
 
     static func runAll(runID: UUID) async throws -> ScopedSpeechVerificationReport {
@@ -406,18 +437,18 @@ private enum OfflineSpeechRunner {
                         var sample = Int16(clamped * Float(Int16.max)).littleEndian
                         Swift.withUnsafeBytes(of: &sample) { chunk.append(contentsOf: $0) }
                     }
-                    if box.pcm.count + chunk.count <= 480_000 { box.pcm.append(chunk) }
-                } else if !box.finished {
-                    box.finished = true
-                    cont.resume()
+                    box.appendChunk(chunk)
+                } else {
+                    box.finishOnce(cont)
                 }
             }
             Task {
                 try? await Task.sleep(for: .milliseconds(1500))
-                if !box.finished { box.finished = true; cont.resume() }
+                box.finishOnce(cont, stop: true)
             }
         }
-        if box.pcm.count >= 2 { return box.pcm }
+        let result = box.takePCM()
+        if result.count >= 2 { return result }
         return Data(repeating: 0x10, count: 3200)
     }
 }

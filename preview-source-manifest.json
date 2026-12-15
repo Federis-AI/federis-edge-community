@@ -155,7 +155,7 @@
     "packages/swift/Tests/FederisEdgeTestRunner/main.swift": "11919aee038a65d1680500c59b4b28bb60b8d70f2db19e4034665b9026547345",
     "packages/swift/Tests/FederisEdgeTests/PipelineTests.swift": "0326a6aa82dde9e2489dff9c62bdbaf99e9283dd2da281351e6e08520beb0bbe",
     "packages/swift/Tests/FederisEdgeTests/SignedLocalTests.swift": "0ba78f2234a1a7eb819e79248e5c6be79e40c2dcb0d6d1e63b6b50d4f8b00ea2",
-    "packages/swift/Tests/NativeStorageHost/NativeStorageHost.swift": "2d05969a21c4a4f1166c207d261d24de3da178e3656ced632bdc9e02e162e177",
+    "packages/swift/Tests/NativeStorageHost/NativeStorageHost.swift": "df89000d94c887512cd428a13eae12983d0087546955239ab409ee53b1ed3eaf",
     "packages/swift/Tests/NativeStorageHost/NativeStorageHost.xcodeproj/project.pbxproj": "18c6f9f55679fb7ce7e6a78fcde51c79a5f4dfff28396fc4f494b4638eff1942",
     "packages/swift/Tests/NativeStorageHost/Simulator.entitlements": "70326739412c010e8a61ef64037438694334516be5bba6fdf923493fc617ab14",
     "scripts/check_android_api.py": "c4f2877072e8298f15c428b8bc479840cc470a5b4d0e12961a8c01dde4c3ecf5",
