@@ -237,6 +237,7 @@ private struct NativeStorageView: View {
             benchmarkSummary = "PASS: \(admittedCount) backends benchmarked, \(deniedCount) unsupported/unreviewed denied (\(report.deviceModel))"
         } catch {
             benchmarkSummary = "FAIL: accelerator benchmark (\(error))"
+            if status.hasPrefix("PASS:") { status = benchmarkSummary }
         }
 
         var speechReport: ScopedSpeechVerificationReport?
@@ -247,6 +248,7 @@ private struct NativeStorageView: View {
             speechSummary = "PASS: \(report.samples.count) locales verified offline (perm/consent/interrupt/cancel/bounds/cleanup OK)"
         } catch {
             speechSummary = "FAIL: offline speech (\(error))"
+            if status.hasPrefix("PASS:") { status = speechSummary }
         }
 
         do {
@@ -283,25 +285,52 @@ private enum AcceleratorBenchmarkRunner {
     static let warmupIterations = 3
     static let measuredIterations = 20
 
+    private struct IterationTelemetry: Sendable {
+        let kernelMs: Double?
+        let gpuAllocatedBytes: UInt64?
+    }
+
+    private struct PreparedWorkload: Sendable {
+        let actualBackend: ScopedAccelerator?
+        let corroboratedBy: String
+        let fallbackReason: String?
+        let execute: @Sendable () throws -> IterationTelemetry
+        let cleanup: @Sendable () -> Void
+    }
+
     private final class SendableBox<T>: @unchecked Sendable {
         let value: T
         init(_ value: T) { self.value = value }
     }
 
-    private final class WorkloadState: @unchecked Sendable {
-        var lastKernelMs: Double?
-        var lastGpuAllocatedBytes: UInt64?
-        var lastCorroboration: String = ""
-        var actualBackend: ScopedAccelerator = .cpu
-        var fallbackReason: String?
+    private final class CpuMatmulBuffers: @unchecked Sendable {
+        let a: [Float]
+        let b: [Float]
+        var c: [Float]
+        init(count: Int) {
+            a = [Float](repeating: 0.01, count: count)
+            b = [Float](repeating: 0.02, count: count)
+            c = [Float](repeating: 0, count: count)
+        }
     }
 
-    private struct WorkloadProvider: ScopedLocalProvider {
-        let id = "fake", model = "fixture-model"
-        let execute: @Sendable () throws -> Void
+    private actor WorkloadProvider: ScopedLocalProvider {
+        nonisolated let id = "fake", model = "fixture-model"
+        private let execute: @Sendable () throws -> IterationTelemetry
+        private var last: IterationTelemetry?
+
+        init(execute: @escaping @Sendable () throws -> IterationTelemetry) {
+            self.execute = execute
+        }
+
         func generate(_ input: String, limits: ScopedLimits) async throws -> ScopedResponse {
-            try execute()
+            last = try execute()
             return ScopedResponse(text: "approved-synthetic-output", outputTokens: 1, provider: id, model: model)
+        }
+
+        func takeLastTelemetry() -> IterationTelemetry? {
+            defer { last = nil }
+            return last
         }
     }
 
@@ -391,8 +420,9 @@ private enum AcceleratorBenchmarkRunner {
             review: review,
             runtime: runtime
         )
-        let state = WorkloadState()
-        let runner = try await makeWorkloadRunner(for: requested, state: state)
+        let prepared = try await makeWorkloadRunner(for: requested)
+        defer { prepared.cleanup() }
+        let provider = WorkloadProvider(execute: prepared.execute)
 
         let manager = FileManager.default
         let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -422,7 +452,7 @@ private enum AcceleratorBenchmarkRunner {
         let edge = try await SignedLocalEdge.initialize(
             bundle: bundle,
             verifier: verifier,
-            provider: WorkloadProvider(execute: runner),
+            provider: provider,
             identity: HostIdentity(),
             resources: HostResources(),
             guards: guards,
@@ -432,17 +462,21 @@ private enum AcceleratorBenchmarkRunner {
         for _ in 0..<warmupIterations {
             _ = try await edge.generate("warmup", purpose: "demo", classification: "public")
         }
+        _ = await provider.takeLastTelemetry()
 
         let thermalBefore = ScopedThermalState(ProcessInfo.processInfo.thermalState)
         var wallSamples: [Double] = []
         var kernelSamples: [Double] = []
+        var lastGpuAllocatedBytes: UInt64?
         for _ in 0..<measuredIterations {
-            state.lastKernelMs = nil
             let start = DispatchTime.now().uptimeNanoseconds
             _ = try await edge.generate("benchmark", purpose: "demo", classification: "public")
             let end = DispatchTime.now().uptimeNanoseconds
             wallSamples.append(Double(end - start) / 1_000_000.0)
-            if let k = state.lastKernelMs { kernelSamples.append(k) }
+            if let sample = await provider.takeLastTelemetry() {
+                if let k = sample.kernelMs { kernelSamples.append(k) }
+                if let g = sample.gpuAllocatedBytes { lastGpuAllocatedBytes = g }
+            }
         }
         let thermalAfter = ScopedThermalState(ProcessInfo.processInfo.thermalState)
         await edge.close()
@@ -455,53 +489,63 @@ private enum AcceleratorBenchmarkRunner {
             runtimeRevision: runtime.runtimeRevision,
             modelSHA256: review.artifact.sha256,
             requestedBackend: requested,
-            actualBackend: state.actualBackend,
+            actualBackend: prepared.actualBackend,
             admitted: true,
-            corroboratedBy: state.lastCorroboration,
+            corroboratedBy: prepared.corroboratedBy,
             iterations: measuredIterations,
             wallMedianMs: ScopedProcessTelemetry.percentile(sortedWall, 0.5),
             wallP95Ms: ScopedProcessTelemetry.percentile(sortedWall, 0.95),
             acceleratorKernelMedianMs: sortedKernel.isEmpty ? nil : ScopedProcessTelemetry.percentile(sortedKernel, 0.5),
             memoryFootprintBytes: ScopedProcessTelemetry.currentMemoryFootprintBytes(),
             availableMemoryBytes: ScopedProcessTelemetry.currentAvailableMemoryBytes(),
-            gpuAllocatedBytes: state.lastGpuAllocatedBytes,
+            gpuAllocatedBytes: lastGpuAllocatedBytes,
             thermalStateBefore: thermalBefore,
             thermalStateAfter: thermalAfter,
-            fallbackReason: state.fallbackReason
+            fallbackReason: prepared.fallbackReason
         )
     }
 
-    private static func makeWorkloadRunner(for backend: ScopedAccelerator, state: WorkloadState) async throws -> @Sendable () throws -> Void {
-        let n = matrixDim
-        let count = n * n
-        switch backend {
-        case .cpu:
-            let a = [Float](repeating: 0.01, count: count)
-            let b = [Float](repeating: 0.02, count: count)
-            let cBox = SendableBox(UnsafeMutablePointer<Float>.allocate(capacity: count))
-            cBox.value.initialize(repeating: 0, count: count)
-            state.actualBackend = .cpu
-            state.lastCorroboration = "Accelerate.cblas_sgemm"
-            return {
-                a.withUnsafeBufferPointer { aPtr in
-                    b.withUnsafeBufferPointer { bPtr in
+    private static func makeCpuExecute(dim n: Int) -> @Sendable () throws -> IterationTelemetry {
+        let buffers = CpuMatmulBuffers(count: n * n)
+        return {
+            buffers.a.withUnsafeBufferPointer { aPtr in
+                buffers.b.withUnsafeBufferPointer { bPtr in
+                    buffers.c.withUnsafeMutableBufferPointer { cPtr in
                         cblas_sgemm(
                             CblasRowMajor, CblasNoTrans, CblasNoTrans,
                             Int32(n), Int32(n), Int32(n),
                             1.0, aPtr.baseAddress!, Int32(n),
                             bPtr.baseAddress!, Int32(n),
-                            0.0, cBox.value, Int32(n)
+                            0.0, cPtr.baseAddress!, Int32(n)
                         )
                     }
                 }
             }
+            return IterationTelemetry(kernelMs: nil, gpuAllocatedBytes: nil)
+        }
+    }
+
+    private static func makeWorkloadRunner(for backend: ScopedAccelerator) async throws -> PreparedWorkload {
+        let n = matrixDim
+        switch backend {
+        case .cpu:
+            return PreparedWorkload(
+                actualBackend: .cpu,
+                corroboratedBy: "Accelerate.cblas_sgemm",
+                fallbackReason: nil,
+                execute: makeCpuExecute(dim: n),
+                cleanup: {}
+            )
         case .gpu:
             guard let device = MTLCreateSystemDefaultDevice(),
                   let queue = device.makeCommandQueue() else {
-                state.actualBackend = .cpu
-                state.lastCorroboration = "metal-unavailable-fallback"
-                state.fallbackReason = "MTLCreateSystemDefaultDevice returned nil"
-                return {}
+                return PreparedWorkload(
+                    actualBackend: .cpu,
+                    corroboratedBy: "Accelerate.cblas_sgemm(metal-unavailable-fallback)",
+                    fallbackReason: "MTLCreateSystemDefaultDevice returned nil; executed CPU Accelerate fallback",
+                    execute: makeCpuExecute(dim: n),
+                    cleanup: {}
+                )
             }
             let elemBytes = MemoryLayout<Float>.stride
             let rowBytes = n * elemBytes
@@ -517,63 +561,85 @@ private enum AcceleratorBenchmarkRunner {
             let matC = MPSMatrix(buffer: bufC, descriptor: desc)
             let mul = MPSMatrixMultiplication(device: device, transposeLeft: false, transposeRight: false, resultRows: n, resultColumns: n, interiorColumns: n, alpha: 1.0, beta: 0.0)
             let gpuBox = SendableBox((device, queue, mul, matA, matB, matC))
-            state.actualBackend = .gpu
-            state.lastCorroboration = "MTLCommandBuffer.gpuStartTime/gpuEndTime+\(device.name)"
-            return {
-                let (device, queue, mul, matA, matB, matC) = gpuBox.value
-                guard let cmd = queue.makeCommandBuffer() else { throw EdgeError.providerUnavailable }
-                mul.encode(commandBuffer: cmd, leftMatrix: matA, rightMatrix: matB, resultMatrix: matC)
-                cmd.commit()
-                cmd.waitUntilCompleted()
-                if cmd.gpuEndTime > cmd.gpuStartTime {
-                    state.lastKernelMs = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000.0
-                }
-                state.lastGpuAllocatedBytes = UInt64(device.currentAllocatedSize)
-            }
+            return PreparedWorkload(
+                actualBackend: .gpu,
+                corroboratedBy: "MTLCommandBuffer.gpuStartTime/gpuEndTime+\(device.name)",
+                fallbackReason: nil,
+                execute: {
+                    let (device, queue, mul, matA, matB, matC) = gpuBox.value
+                    guard let cmd = queue.makeCommandBuffer() else { throw EdgeError.providerUnavailable }
+                    mul.encode(commandBuffer: cmd, leftMatrix: matA, rightMatrix: matB, resultMatrix: matC)
+                    cmd.commit()
+                    cmd.waitUntilCompleted()
+                    let kernelMs = cmd.gpuEndTime > cmd.gpuStartTime ? (cmd.gpuEndTime - cmd.gpuStartTime) * 1000.0 : nil
+                    return IterationTelemetry(kernelMs: kernelMs, gpuAllocatedBytes: UInt64(device.currentAllocatedSize))
+                },
+                cleanup: {}
+            )
         case .npu:
             let modelURL = FileManager.default.temporaryDirectory.appendingPathComponent("federis_ane_probe_\(UUID().uuidString).mlmodel")
-            let spec = makeMinimalCoreMLInnerProductModelData(dim: n)
+            let spec = makeMinimalCoreMLMatmulConv1x1ModelData(dim: n)
             try spec.write(to: modelURL, options: .atomic)
-            let compiledURL = try await MLModel.compileModel(at: modelURL)
+            let compiledURL: URL
+            do {
+                compiledURL = try await MLModel.compileModel(at: modelURL)
+            } catch {
+                try? FileManager.default.removeItem(at: modelURL)
+                throw error
+            }
             try? FileManager.default.removeItem(at: modelURL)
-            let config = MLModelConfiguration()
-            config.computeUnits = .cpuAndNeuralEngine
-            let mlModel = try MLModel(contentsOf: compiledURL, configuration: config)
-            let inputArray = try MLMultiArray(shape: [NSNumber(value: n)], dataType: .float32)
-            let features = try MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: inputArray)])
+            do {
+                let config = MLModelConfiguration()
+                config.computeUnits = .cpuAndNeuralEngine
+                let mlModel = try MLModel(contentsOf: compiledURL, configuration: config)
+                let inputArray = try MLMultiArray(shape: [NSNumber(value: n), 1, NSNumber(value: n)], dataType: .float32)
+                let features = try MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: inputArray)])
 
-            var planCorroboration = "CoreML.MLModel(cpuAndNeuralEngine)"
-            var resolvedBackend: ScopedAccelerator = .npu
-            var fallback: String? = nil
-            if #available(iOS 17.4, macOS 14.4, *) {
-                if let plan = try? await MLComputePlan.load(contentsOf: compiledURL, configuration: config),
-                   case .neuralNetwork(let nn) = plan.modelStructure,
-                   let firstLayer = nn.layers.first {
-                    let usage = plan.deviceUsage(for: firstLayer)
-                    switch usage?.preferred {
-                    case .neuralEngine:
-                        resolvedBackend = .npu
-                        planCorroboration = "MLComputePlan.preferred=neuralEngine"
-                    case .gpu:
-                        resolvedBackend = .gpu
-                        planCorroboration = "MLComputePlan.preferred=gpu"
-                        fallback = "CoreML scheduled on GPU instead of ANE"
-                    case .cpu:
-                        resolvedBackend = .cpu
-                        planCorroboration = "MLComputePlan.preferred=cpu"
-                        fallback = "CoreML fell back to CPU for op"
-                    default:
-                        planCorroboration = "MLComputePlan.preferred=unknown"
+                var planCorroboration = "MLComputePlan-unavailable"
+                var resolvedBackend: ScopedAccelerator? = nil
+                var fallback: String? = "CoreML compute unit uncorroborated (MLComputePlan unavailable)"
+                if #available(iOS 17.4, macOS 14.4, *) {
+                    if let plan = try? await MLComputePlan.load(contentsOf: compiledURL, configuration: config),
+                       case .neuralNetwork(let nn) = plan.modelStructure,
+                       let firstLayer = nn.layers.first {
+                        let usage = plan.deviceUsage(for: firstLayer)
+                        switch usage?.preferred {
+                        case .neuralEngine:
+                            resolvedBackend = .npu
+                            planCorroboration = "MLComputePlan.preferred=neuralEngine"
+                            fallback = nil
+                        case .gpu:
+                            resolvedBackend = .gpu
+                            planCorroboration = "MLComputePlan.preferred=gpu"
+                            fallback = "CoreML scheduled on GPU instead of ANE"
+                        case .cpu:
+                            resolvedBackend = .cpu
+                            planCorroboration = "MLComputePlan.preferred=cpu"
+                            fallback = "CoreML fell back to CPU for op"
+                        default:
+                            resolvedBackend = nil
+                            planCorroboration = "MLComputePlan.preferred=unknown"
+                            fallback = "CoreML compute unit uncorroborated (preferred=unknown)"
+                        }
                     }
                 }
-            }
-            state.actualBackend = resolvedBackend
-            state.lastCorroboration = planCorroboration
-            state.fallbackReason = fallback
-            let mlBox = SendableBox((mlModel, features))
-            return {
-                let (model, input) = mlBox.value
-                _ = try model.prediction(from: input)
+                let mlBox = SendableBox((mlModel, features))
+                return PreparedWorkload(
+                    actualBackend: resolvedBackend,
+                    corroboratedBy: planCorroboration,
+                    fallbackReason: fallback,
+                    execute: {
+                        let (model, input) = mlBox.value
+                        _ = try model.prediction(from: input)
+                        return IterationTelemetry(kernelMs: nil, gpuAllocatedBytes: nil)
+                    },
+                    cleanup: {
+                        try? FileManager.default.removeItem(at: compiledURL)
+                    }
+                )
+            } catch {
+                try? FileManager.default.removeItem(at: compiledURL)
+                throw error
             }
         case .vulkan, .nnapi:
             throw EdgeError.providerUnavailable
@@ -588,8 +654,9 @@ private enum AcceleratorBenchmarkRunner {
         }
     }
 
-    /// Builds a minimal CoreML specificationVersion=1 NeuralNetwork InnerProduct model (N -> N float32) in-memory.
-    private static func makeMinimalCoreMLInnerProductModelData(dim: Int) -> Data {
+    /// Builds a CoreML specificationVersion=1 1x1 Convolution model ([N, 1, N] -> [N, 1, N] float32),
+    /// matching the exact N*N*N FP32 MACs of the CPU cblas_sgemm and GPU MPSMatrixMultiplication workloads.
+    private static func makeMinimalCoreMLMatmulConv1x1ModelData(dim: Int) -> Data {
         func varint(_ v: UInt64) -> Data {
             var n = v, out = Data()
             while n >= 0x80 { out.append(UInt8((n & 0x7F) | 0x80)); n >>= 7 }
@@ -603,8 +670,10 @@ private enum AcceleratorBenchmarkRunner {
         func varintField(_ field: UInt64, _ v: UInt64) -> Data {
             var d = varint((field << 3) | 0); d.append(varint(v)); return d
         }
-        // ArrayFeatureType: shape=[dim], dataType=FLOAT32=65568
+        // ArrayFeatureType: shape=[dim, 1, dim], dataType=FLOAT32=65568
         var arrType = Data()
+        arrType.append(varintField(1, UInt64(dim)))
+        arrType.append(varintField(1, 1))
         arrType.append(varintField(1, UInt64(dim)))
         arrType.append(varintField(2, 65568))
         let featType = bytesField(5, arrType)
@@ -615,21 +684,25 @@ private enum AcceleratorBenchmarkRunner {
         desc.append(bytesField(1, featureDesc("x")))
         desc.append(bytesField(10, featureDesc("y")))
 
-        // InnerProductLayerParams = field 130 of NeuralNetworkLayer
+        // ConvolutionLayerParams (field 100 of NeuralNetworkLayer): 1x1 conv with dim->dim channels
         var wp = Data()
         let floats = [Float](repeating: 0.001, count: dim * dim)
         let floatBytes = floats.withUnsafeBytes { Data($0) }
         wp.append(bytesField(1, floatBytes))
-        var ip = Data()
-        ip.append(varintField(1, UInt64(dim)))
-        ip.append(varintField(2, UInt64(dim)))
-        ip.append(bytesField(10, wp))
+        var conv = Data()
+        conv.append(varintField(1, UInt64(dim)))
+        conv.append(varintField(2, UInt64(dim)))
+        conv.append(varintField(10, 1))
+        conv.append(varintField(20, 1)); conv.append(varintField(20, 1))
+        conv.append(varintField(30, 1)); conv.append(varintField(30, 1))
+        conv.append(bytesField(50, Data()))
+        conv.append(bytesField(90, wp))
 
         var layer = Data()
-        layer.append(strField(1, "ip0"))
+        layer.append(strField(1, "matmul_conv1x1"))
         layer.append(strField(2, "x"))
         layer.append(strField(3, "y"))
-        layer.append(bytesField(130, ip))
+        layer.append(bytesField(100, conv))
         let nn = bytesField(1, layer)
 
         var model = Data()

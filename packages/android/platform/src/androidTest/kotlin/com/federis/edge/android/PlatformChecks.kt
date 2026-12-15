@@ -226,8 +226,12 @@ class PlatformChecks : Instrumentation() {
                 check(npuDenied?.reason == Reason.RESOURCE_LIMIT)
                 val pressureAfter = cpuProbe.pressure()
                 val cpuMed = cpuTimes.sorted()[benchIters / 2]
-                val gpuMed = gpuTimes.sorted()[benchIters / 2]
-                count++; progress("Governed benchmark CPU med=${cpuMed}ms vs GPU($gpuRenderer) med=${gpuMed}ms, NPU denied/fallback=cpu, memHeadroom=${pressureAfter.heapHeadroomBytes / (1024 * 1024)}MB, thermal=$thermalBefore->${pressureAfter.thermalStatus}", count)
+                val gpuSummary = if (accelerator.glesComputeAdvertised) {
+                    "GPU($gpuRenderer) med=${gpuTimes.sorted()[benchIters / 2]}ms"
+                } else {
+                    "GPU=unsupported"
+                }
+                count++; progress("Governed benchmark CPU med=${cpuMed}ms vs $gpuSummary, NPU denied/fallback=cpu, memHeadroom=${pressureAfter.heapHeadroomBytes / (1024 * 1024)}MB, thermal=$thermalBefore->${pressureAfter.thermalStatus}", count)
 
                 // Offline multilingual speech verification (Issue #7): permission, consent, bounded capture, interruption/cancellation, WER & cleanup
                 val micGranted = targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -300,8 +304,11 @@ class PlatformChecks : Instrumentation() {
                 directory.listFiles()?.filter { it.name.startsWith("$namespace.$name") }?.forEach { it.delete() }
             }
             store.deleteEntry("federis-edge-audit-signing.$signedNamespace")
-            for (name in listOf("audit", "policy")) store.deleteEntry("federis-edge.$signedNamespace.$name")
-            File(targetContext.noBackupFilesDir, "federis-edge").listFiles()?.filter { it.name.startsWith("$signedNamespace.") }?.forEach { it.delete() }
+            val edgeDir = File(targetContext.noBackupFilesDir, "federis-edge")
+            for (ns in listOf(signedNamespace, "$signedNamespace-cpu", "$signedNamespace-gpu", "$signedNamespace-speech")) {
+                for (name in listOf("audit", "policy")) store.deleteEntry("federis-edge.$ns.$name")
+                edgeDir.listFiles()?.filter { it.name.startsWith("$ns.") }?.forEach { it.delete() }
+            }
         }
         finish(resultCode, Bundle().apply { putString("stream", report) })
     }
