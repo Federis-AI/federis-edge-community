@@ -9,7 +9,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.KeyGenerator
 
-private class Fixture {
+internal class Fixture {
     val dir = Files.createTempDirectory("edge-ai-checks").toFile()
     val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
     val aes = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -203,5 +203,6 @@ fun main() = runBlocking {
             check(pending.await().isFailure && open().count(true)==0)
         }
     }
+    hostChecks().forEach { (name, action) -> test(name, action) }
     println("PASS: $count assistant checks")
 }
