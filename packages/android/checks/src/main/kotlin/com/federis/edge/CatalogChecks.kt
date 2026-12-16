@@ -108,7 +108,11 @@ suspend fun catalogChecks(): Int {
         val entries = GgufCompatibilityCatalog.pinnedEntries
         check(entries.any { it.architecture == "phi3" && it.artifact == Phi3Gguf.mini4kQ4 && it.artifact.license == "mit" })
         check(entries.any { it.architecture == "qwen2" && it.quantization == "Q5_K_M" && it.artifact == QwenGguf.instruct05bQ5km && it.artifact.license == "apache-2.0" })
-        check(entries.all { it.artifact.revision.matches(Regex("[0-9a-f]{40}")) && it.runtimeRevision.isNotBlank() && it.runtimeLicenses.isNotEmpty() })
+        check(entries.all {
+            it.artifact.revision.matches(Regex("[0-9a-f]{40}")) &&
+                it.runtimeRevision == LlamaDevelopmentApproval.runtimeRevision &&
+                it.runtimeLicenses == LlamaDevelopmentApproval.componentLicenses
+        })
 
         // Artifact verification for new phi3 and Q5_K_M synthetic GGUF fixtures + tamper rejection
         val dir = java.nio.file.Files.createTempDirectory("federis-gguf-matrix").toFile()
@@ -142,7 +146,7 @@ suspend fun catalogChecks(): Int {
             repeats = 3,
             clockNanos = { clock.also { clock += 50_000_000 } }
         ) { entry, _ ->
-            if (entry.artifact == Phi3Gguf.mini4kQ4) error("insufficient RAM on test device")
+            if (entry.artifact == Phi3Gguf.mini4kQ4) throw CatalogException(CatalogReason.INSUFFICIENT_MEMORY)
             if (entry.artifact == QwenGguf.instruct05bQ5km) {
                 q5Calls++
                 if (q5Calls == 5) GgufBenchmarkOutcome(Completion.Denied(java.util.UUID.randomUUID(), Reason.GUARD_BLOCKED), null)
@@ -156,7 +160,7 @@ suspend fun catalogChecks(): Int {
         check(q5Result.deviceId == "LM-G850-android-31" && q5Result.runtimeId == LlamaDevelopmentApproval.runtimeId)
         check(q5Result.report?.approvedCount == 8 && q5Result.report?.samples?.count { it.denial == Reason.GUARD_BLOCKED } == 1)
         val phi3Result = matrix.single { it.architecture == "phi3" }
-        check(phi3Result.report == null && phi3Result.failureReason?.contains("insufficient RAM") == true)
+        check(phi3Result.report == null && phi3Result.failureReason == CatalogReason.INSUFFICIENT_MEMORY.name)
 
         // Cooperative cancellation mid-run must propagate CancellationException
         val cancelResult = runCatching {
@@ -168,6 +172,26 @@ suspend fun catalogChecks(): Int {
             }
         }
         check(cancelResult.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+    test("GGUF matrix records safe failure codes, continues after exceptions, and propagates fatal errors") {
+        val entries = GgufCompatibilityCatalog.pinnedEntries.take(3)
+        val privateDetail = "/private/test-model.gguf: synthetic private prompt"
+        val results = GgufBenchmark.runMatrix("test-device", entries) { entry, _ ->
+            when (entry) {
+                entries[0] -> throw EdgeException(Reason.GUARD_BLOCKED)
+                entries[1] -> error(privateDetail)
+                else -> GgufBenchmarkOutcome(Completion.Denied(java.util.UUID.randomUUID(), Reason.GUARD_BLOCKED), null)
+            }
+        }
+        check(results.map { it.failureReason } == listOf(Reason.GUARD_BLOCKED.name, "UNEXPECTED_FAILURE", null))
+        check(results.take(2).all { it.report == null } && results.last().report?.samples?.size == 3)
+        check(privateDetail !in results.toString())
+
+        val fatal = LinkageError("synthetic runtime linkage error")
+        val failure = runCatching {
+            GgufBenchmark.runMatrix("test-device", entries) { _, _ -> throw fatal }
+        }
+        check(failure.exceptionOrNull() === fatal)
     }
     test("network opt-in checked before credentials or transport") {
         val transport = Transport { _, _ -> error("Unexpected network") }

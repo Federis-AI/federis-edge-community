@@ -1,7 +1,9 @@
 package com.federis.edge.catalog
 
 import com.federis.edge.Completion
+import com.federis.edge.EdgeException
 import com.federis.edge.Reason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlin.math.ceil
@@ -17,6 +19,7 @@ data class GgufBenchmarkReport(val modelId:String,val samples:List<GgufBenchmark
     /** End-to-end wall rate includes governance, prefill, decode and audit. Not decoder throughput. */
     val wallTokensPerSecond:Double? get()=approved.sumOf{it.elapsedMs}.takeIf{it>0}?.let{approved.sumOf{it.generatedTokens!!}*1000.0/it}
 }
+/** [failureReason] holds a domain reason code or `UNEXPECTED_FAILURE` when an entry throws. */
 data class GgufMatrixResult(
     val deviceId: String,
     val modelId: String,
@@ -50,38 +53,33 @@ object GgufBenchmark {
     ): List<GgufMatrixResult> {
         require(deviceId.isNotBlank() && entries.isNotEmpty() && repeats in 1..5)
         return entries.map { entry ->
-            try {
-                val report = runUnchecked(entry.artifact, repeats, clockNanos) { prompt -> invoke(entry, prompt) }
-                GgufMatrixResult(
-                    deviceId = deviceId,
-                    modelId = entry.artifact.identity,
-                    modelRevision = entry.artifact.revision,
-                    modelLicense = entry.artifact.license.orEmpty(),
-                    architecture = entry.architecture,
-                    quantization = entry.quantization,
-                    runtimeId = entry.runtimeId,
-                    runtimeRevision = entry.runtimeRevision,
-                    runtimeLicenses = entry.runtimeLicenses,
-                    report = report,
-                    failureReason = null
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            var failureReason: String? = null
+            val report = try {
+                runUnchecked(entry.artifact, repeats, clockNanos) { prompt -> invoke(entry, prompt) }
+            } catch (e: CancellationException) {
                 throw e
-            } catch (e: Throwable) {
-                GgufMatrixResult(
-                    deviceId = deviceId,
-                    modelId = entry.artifact.identity,
-                    modelRevision = entry.artifact.revision,
-                    modelLicense = entry.artifact.license.orEmpty(),
-                    architecture = entry.architecture,
-                    quantization = entry.quantization,
-                    runtimeId = entry.runtimeId,
-                    runtimeRevision = entry.runtimeRevision,
-                    runtimeLicenses = entry.runtimeLicenses,
-                    report = null,
-                    failureReason = e.message ?: e::class.simpleName ?: "failure"
-                )
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                failureReason = when (e) {
+                    is EdgeException -> e.reason.name
+                    is CatalogException -> e.reason.name
+                    else -> "UNEXPECTED_FAILURE"
+                }
+                null
             }
+            GgufMatrixResult(
+                deviceId = deviceId,
+                modelId = entry.artifact.identity,
+                modelRevision = entry.artifact.revision,
+                modelLicense = entry.artifact.license.orEmpty(),
+                architecture = entry.architecture,
+                quantization = entry.quantization,
+                runtimeId = entry.runtimeId,
+                runtimeRevision = entry.runtimeRevision,
+                runtimeLicenses = entry.runtimeLicenses,
+                report = report,
+                failureReason = failureReason
+            )
         }
     }
 

@@ -131,7 +131,8 @@ object GgufModels {
 }
 
 object LlamaDevelopmentApproval {
-    const val runtimeId = "llama-cpp-2d8a325-android-arm64-cpu-dev"
+    const val runtimeRevision = "2d8a325"
+    const val runtimeId = "llama-cpp-$runtimeRevision-android-arm64-cpu-dev"
     const val reviewReference = "owner-approved-2026-11-24-local-development-only"
     const val inventorySha256 = "90118b430ba0f7358bf6ec5b633213c7f63a707cf1755cb60e985a162f24ee75"
     /** New artifacts are reviewed candidates, not proof of physical inference compatibility. */
@@ -161,11 +162,20 @@ data class GgufMatrixEntry(
 
 object GgufCompatibilityCatalog {
     val pinnedEntries: List<GgufMatrixEntry> = listOf(
-        GgufMatrixEntry(QwenGguf.instruct05bQ4km, "qwen2", 15, "Q4_K_M", LlamaDevelopmentApproval.runtimeId, "2d8a325", LlamaDevelopmentApproval.componentLicenses),
-        GgufMatrixEntry(QwenGguf.instruct05bQ8, "qwen2", 7, "Q8_0", LlamaDevelopmentApproval.runtimeId, "2d8a325", LlamaDevelopmentApproval.componentLicenses),
-        GgufMatrixEntry(QwenGguf.instruct05bQ5km, "qwen2", 17, "Q5_K_M", LlamaDevelopmentApproval.runtimeId, "2d8a325", LlamaDevelopmentApproval.componentLicenses),
-        GgufMatrixEntry(QwenGguf.instruct15bQ4km, "qwen2", 15, "Q4_K_M", LlamaDevelopmentApproval.runtimeId, "2d8a325", LlamaDevelopmentApproval.componentLicenses),
-        GgufMatrixEntry(SmolLmGguf.instruct360mQ8, "llama", 7, "Q8_0", LlamaDevelopmentApproval.runtimeId, "2d8a325", LlamaDevelopmentApproval.componentLicenses),
-        GgufMatrixEntry(Phi3Gguf.mini4kQ4, "phi3", 15, "Q4_K_M", LlamaDevelopmentApproval.runtimeId, "2d8a325", LlamaDevelopmentApproval.componentLicenses)
+        llamaCpuEntry(QwenGguf.instruct05bQ4km, "qwen2", 15, "Q4_K_M"),
+        llamaCpuEntry(QwenGguf.instruct05bQ8, "qwen2", 7, "Q8_0"),
+        llamaCpuEntry(QwenGguf.instruct05bQ5km, "qwen2", 17, "Q5_K_M"),
+        llamaCpuEntry(QwenGguf.instruct15bQ4km, "qwen2", 15, "Q4_K_M"),
+        llamaCpuEntry(SmolLmGguf.instruct360mQ8, "llama", 7, "Q8_0"),
+        llamaCpuEntry(Phi3Gguf.mini4kQ4, "phi3", 15, "Q4_K_M")
+    )
+
+    private fun llamaCpuEntry(
+        artifact: ModelArtifact, architecture: String, fileType: Int, quantization: String
+    ) = GgufMatrixEntry(
+        artifact, architecture, fileType, quantization,
+        LlamaDevelopmentApproval.runtimeId,
+        LlamaDevelopmentApproval.runtimeRevision,
+        LlamaDevelopmentApproval.componentLicenses
     )
 }
