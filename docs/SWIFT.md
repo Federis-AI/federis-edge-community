@@ -83,10 +83,13 @@ swift build -c release
 # Full Xcode simulator & independent native-storage host verification (macOS)
 bash scripts/verify_ios_simulator.sh <available-simulator-UUID>
 bash scripts/verify_ios_native_storage_host.sh <available-simulator-UUID>
+
+# Same storage checks on a connected iPhone (see IOS_DEVICE_STORAGE.md)
+bash scripts/verify_ios_physical_storage_host.sh <device-UDID> <team-ID> <bundle-ID-you-can-sign>
 ```
 
 > `verify_ios_native_storage_host.sh` builds a synthetic independent host app (`NativeStorageHost`) with simulator-only entitlements—do not ship that test harness in a production app.
 
-**Support status:** The declared **iOS 16 / macOS 13** deployment targets are build targets, not a blanket device compatibility guarantee. Physical iPhone verification currently covers `NativeStorageHost` encrypted storage, Keychain wrapping, file protection, signed policy rollback checks (`#19`), and CPU/Metal/CoreML-ANE governed accelerator checks (`#24`); wider media/quality benchmarks, live cloud broker tests, and sustained resource stress runs remain open on GitHub issues.
+**Support status:** The declared **iOS 16 / macOS 13** deployment targets are build targets, not a blanket device compatibility guarantee. Physical iPhone verification currently covers `NativeStorageHost` encrypted storage, Keychain wrapping, file protection, signed policy rollback checks (`#19`, with its [recorded baseline and limits](IOS_DEVICE_STORAGE.md)), and CPU/Metal/CoreML-ANE governed accelerator checks (`#24`); wider media/quality benchmarks, live cloud broker tests, and sustained resource stress runs remain open on GitHub issues.
 
 See [LICENSE](../LICENSE), [NOTICE](../NOTICE), [ADDITIONAL_PERMISSIONS.md](../ADDITIONAL_PERMISSIONS.md), and [LICENSING.md](../LICENSING.md) for distribution and commercial terms.

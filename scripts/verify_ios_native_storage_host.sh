@@ -26,17 +26,23 @@ xcrun simctl bootstatus "$DEST" -b
 xcrun simctl install "$DEST" "$APP"
 ID=com.federis.edge.simulator.storagefixture
 RUN="$(uuidgen)"
-xcrun simctl launch --terminate-running-process "$DEST" "$ID" --run-id "$RUN"
 DATA="$(xcrun simctl get_app_container "$DEST" "$ID" data)"
-RESULT="$DATA/Documents/result-$RUN.json"
-for ((i=0; i<60; i++)); do
-    if [[ -f "$RESULT" ]]; then
-        cp "$RESULT" "$OUT/result.json"
-        python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps(r,indent=2)); sys.exit(0 if r["runID"]==sys.argv[2] and r["status"].startswith("PASS:") and len(r["checks"])==7 and {"signed-policy-rollback-denied","persisted-policy-rollback-denied","denied-output-withheld","denial-audit-reopened"} <= set(r["deviceChecks"]) else 1)' "$OUT/result.json" "$RUN"
-        echo "Native simulator storage evidence: $OUT/result.json"
-        exit 0
-    fi
-    sleep 1
-done
-echo "No fresh native test result within timeout: $OUT" >&2
-exit 1
+# Each launch terminates the previous process, so "verify" reopens what "prepare" stored.
+launch_and_collect() {
+    local remote="$DATA/Documents/$1" local_copy="$OUT/$2"; shift 2
+    xcrun simctl launch --terminate-running-process "$DEST" "$ID" --run-id "$RUN" "$@"
+    for ((i=0; i<60; i++)); do
+        if [[ -f "$remote" ]]; then cp "$remote" "$local_copy"; return 0; fi
+        sleep 1
+    done
+    echo "No fresh native test result within timeout: $OUT" >&2
+    return 1
+}
+launch_and_collect "result-$RUN.json" result.json
+launch_and_collect "storage-prepare-$RUN.json" prepare.json --storage-phase prepare
+launch_and_collect "storage-verify-$RUN.json" verify.json --storage-phase verify
+cat "$OUT/result.json"
+python3 "$ROOT/scripts/verify_ios_storage_evidence.py" --self-test
+python3 "$ROOT/scripts/verify_ios_storage_evidence.py" --environment simulator --run-id "$RUN" --results "$OUT" \
+    --tool "$(xcodebuild -version | paste -sd' ' -)" --source "$(git -C "$ROOT" describe --always --dirty --abbrev=12 --exclude '*')"
+echo "Native simulator storage evidence: $OUT/summary.json"
