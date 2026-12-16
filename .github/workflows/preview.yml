@@ -95,6 +95,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Pre-boot iOS Simulator and prepare ephemeral DerivedData
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,re; devices=json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]; udid=next(d["udid"] for d in devices if d.get("isAvailable") and d["name"] == "iPhone 18 Pro"); assert re.fullmatch(r"[0-9A-Fa-f-]{36}", udid); print(udid)')
+          derived_data="$(mktemp -d "${RUNNER_TEMP:-/tmp}/federis-ios-derived-XXXXXX")"
+          {
+            echo "IOS_SIMULATOR_UDID=$device"
+            echo "FEDERIS_IOS_DERIVED_DATA=$derived_data"
+          } >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" >/dev/null 2>&1 || true
       - name: Build root Swift package and regression fixtures
         run: |
           xcodebuild -version
@@ -105,6 +114,5 @@ jobs:
           swift build -c release
       - name: Verify native iOS simulator
         run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]; print(next(d["udid"] for d in devices if d.get("isAvailable") and d["name"] == "iPhone 18 Pro"))')
-          bash scripts/verify_ios_simulator.sh "$device"
-          bash scripts/verify_ios_native_storage_host.sh "$device"
+          bash scripts/verify_ios_simulator.sh "$IOS_SIMULATOR_UDID"
+          bash scripts/verify_ios_native_storage_host.sh "$IOS_SIMULATOR_UDID"
