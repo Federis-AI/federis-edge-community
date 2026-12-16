@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 404" width="740" height="305" role="img" aria-labelledby="title desc">
+  <title id="title">Federis Edge architecture</title>
+  <desc id="desc">Five-layer Federis Edge architecture: Host App and Governance at top; Android, iOS/Swift, Assistant, RAG/Vector, Vision/Speech, and HF Catalog SDK modules; Federis Edge Core; pluggable runtimes (LiteRT-LM, llama.cpp, ML Kit Gemini Nano, Core ML/MLX/ONNX, Cloud Broker); and hardware custody and device telemetry at the bottom.</desc>
+  <defs>
+    <linearGradient id="fe-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00D1FF"/>
+      <stop offset="50%" stop-color="#00E5C7"/>
+      <stop offset="100%" stop-color="#D89938"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+      .sub { font-size: 13px; font-weight: 500; fill: #475569; }
+      .card-title { font-size: 14px; font-weight: 600; fill: #0F172A; }
+      .card-sub { font-size: 12px; font-weight: 500; fill: #475569; }
+      .pill-text { font-size: 13px; font-weight: 500; fill: #334155; }
+    </style>
+  </defs>
+
+  <!-- Outer canvas -->
+  <rect x="0.5" y="0.5" width="979" height="403" rx="16" fill="#F8FAFC" stroke="#E2E8F0"/>
+
+  <!-- Row 1: Governance & App Bar (width = 932, x = 24..956) -->
+  <rect x="24" y="20" width="932" height="54" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="44" y="52" class="sans title">Federis Governance</text>
+  <text x="936" y="52" text-anchor="end" class="sans sub">signed policies  ·  guards  ·  HF model pulls  ·  encrypted audit  ·  rollout review</text>
+
+  <!-- Row 2: 6 SDK Modules (6 * 145 + 5 * 12.4 = 932) -->
+  <g transform="translate(24, 88)">
+    <rect x="0"     y="0" width="145" height="52" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="72.5"  y="31" text-anchor="middle" class="sans card-title">Android (Kotlin)</text>
+
+    <rect x="157.4" y="0" width="145" height="52" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="229.9" y="31" text-anchor="middle" class="sans card-title">iOS (Swift 6)</text>
+
+    <rect x="314.8" y="0" width="145" height="52" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="387.3" y="31" text-anchor="middle" class="sans card-title">Assistant &amp; Tools</text>
+
+    <rect x="472.2" y="0" width="145" height="52" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="544.7" y="31" text-anchor="middle" class="sans card-title">RAG &amp; Vector</text>
+
+    <rect x="629.6" y="0" width="145" height="52" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="702.1" y="31" text-anchor="middle" class="sans card-title">Vision &amp; Speech</text>
+
+    <rect x="787"   y="0" width="145" height="52" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="859.5" y="31" text-anchor="middle" class="sans card-title">Model Catalog</text>
+  </g>
+
+  <!-- Row 3: Federis Edge Core Bar (centered) -->
+  <rect x="24" y="154" width="932" height="58" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <g transform="translate(308, 167)">
+    <rect x="0" y="0" width="32" height="32" rx="8" fill="#081116"/>
+    <circle cx="16" cy="16" r="12.5" fill="none" stroke="url(#fe-grad)" stroke-width="1.2" opacity="0.45"/>
+    <path d="M16 5 L25.5 10.5 L25.5 21.5 L16 27 L6.5 21.5 L6.5 10.5 Z" fill="none" stroke="url(#fe-grad)" stroke-width="2.1" stroke-linejoin="round"/>
+    <path d="M11.5 16 H20.5 M16 11.5 V20.5" fill="none" stroke="#00E5C7" stroke-width="2.5" stroke-linecap="round"/>
+    <text x="44" y="22" class="sans title">federis-edge-core  ·  policy · guards · audit</text>
+  </g>
+
+  <!-- Row 4: 5 Runtimes & Adapters (5 * 176.8 + 4 * 12 = 932) -->
+  <g transform="translate(24, 226)">
+    <rect x="0"     y="0" width="176.8" height="74" rx="12" fill="#ECFEFF" stroke="#67E8F9"/>
+    <text x="88.4"  y="32" text-anchor="middle" class="sans card-title">LiteRT-LM</text>
+    <text x="88.4"  y="52" text-anchor="middle" class="sans card-sub" style="fill:#0E7490;">.litertlm · sample app</text>
+
+    <rect x="188.8" y="0" width="176.8" height="74" rx="12" fill="#EFF6FF" stroke="#93C5FD"/>
+    <text x="277.2" y="32" text-anchor="middle" class="sans card-title">llama.cpp</text>
+    <text x="277.2" y="52" text-anchor="middle" class="sans card-sub" style="fill:#1D4ED8;">.gguf · rollout verified</text>
+
+    <rect x="377.6" y="0" width="176.8" height="74" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="466.0" y="32" text-anchor="middle" class="sans card-title">Gemini Nano</text>
+    <text x="466.0" y="52" text-anchor="middle" class="sans card-sub">ML Kit AICore · opt-in</text>
+
+    <rect x="566.4" y="0" width="176.8" height="74" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="654.8" y="32" text-anchor="middle" class="sans card-title">Core ML / MLX / ONNX</text>
+    <text x="654.8" y="52" text-anchor="middle" class="sans card-sub">bring your own adapter</text>
+
+    <rect x="755.2" y="0" width="176.8" height="74" rx="12" fill="#FFFBEB" stroke="#FCD34D"/>
+    <text x="843.6" y="32" text-anchor="middle" class="sans card-title">Cloud Broker</text>
+    <text x="843.6" y="52" text-anchor="middle" class="sans card-sub" style="fill:#B45309;">HTTPS · explicit opt-in</text>
+  </g>
+
+  <!-- Row 5: 5 Hardware & Custody Pills (5 * 176.8 + 4 * 12 = 932) -->
+  <g transform="translate(24, 316)">
+    <rect x="0"     y="0" width="176.8" height="54" rx="27" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="88.4"  y="32" text-anchor="middle" class="sans pill-text">Android Keystore</text>
+
+    <rect x="188.8" y="0" width="176.8" height="54" rx="27" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="277.2" y="32" text-anchor="middle" class="sans pill-text">Apple Keychain</text>
+
+    <rect x="377.6" y="0" width="176.8" height="54" rx="27" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="466.0" y="32" text-anchor="middle" class="sans pill-text">OpenGL ES / Metal</text>
+
+    <rect x="566.4" y="0" width="176.8" height="54" rx="27" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="654.8" y="32" text-anchor="middle" class="sans pill-text">ARM64 CPU &amp; AICore</text>
+
+    <rect x="755.2" y="0" width="176.8" height="54" rx="27" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="843.6" y="32" text-anchor="middle" class="sans pill-text">RAM / Battery / Thermal</text>
+  </g>
+</svg>

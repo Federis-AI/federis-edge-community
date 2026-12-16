@@ -9,7 +9,7 @@ Federis Edge separates **sampled video search** from **motion reasoning** so hos
 - **Limitations:** Each frame is embedded in isolation. Sampled video search cannot distinguish directionality (opening vs. closing a door), temporal order, or velocity/trajectory across frames.
 
 ## Motion Reasoning
-- **How it works:** Analyzes a **sequential, ordered window** of frames (`ScopedContinuousVideoFeature` / `ContinuousVideoWindow`) to infer temporal change, action, or state transitions across timestamps.
+- **How it works:** Swift's `ScopedContinuousVideoAnalyzer` loads an ordered list of host-supplied frame offsets and runs each frame through the signed image route. It returns timestamped `ScopedVideoObservation` values that the host can compare to reason about changes.
 - **What it answers:** *"What happened across these consecutive frames?"* — e.g., whether an object moved, a gesture occurred, or a state changed between `t0` and `t1`.
-- **Bounds & privacy:** Enforces strict frame count, resolution, and wall-clock deadline limits (`ScopedLimits`), and checks ACLs before and after runtime execution.
+- **Bounds & privacy:** The analyzer bounds frame count and offsets and enforces a cooperative deadline. The image route bounds frame size, and the analyzer rechecks consent, access, and policy revision during the operation.
 - **When to use which:** Use **sampled video search** for fast, persistent, index-backed retrieval across larger local libraries; use **motion reasoning** only for bounded, short-window temporal analysis on already-selected clips.
