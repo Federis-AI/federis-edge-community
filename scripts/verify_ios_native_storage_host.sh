@@ -8,8 +8,10 @@ DEST="$1"
 xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); ids={x["udid"] for rt,devices in d["devices"].items() if ".iOS-" in rt for x in devices if x.get("isAvailable")}; sys.exit(0 if sys.argv[1] in ids else "Not an available iOS simulator")' "$DEST"
 mkdir -p "$PACKAGE/.build"
 OUT="$(mktemp -d "$PACKAGE/.build/native-storage-host-XXXXXX")"
-APP="$OUT/Build/Debug-iphonesimulator/NativeStorageHost.app"
-xcodebuild -project "$PACKAGE/Tests/NativeStorageHost/NativeStorageHost.xcodeproj" -scheme NativeStorageHost -destination "platform=iOS Simulator,id=$DEST" -configuration Debug -derivedDataPath "$OUT/DerivedData" CONFIGURATION_BUILD_DIR="$OUT/Build/Debug-iphonesimulator" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build > "$OUT/xcodebuild.log" 2>&1 || { tail -60 "$OUT/xcodebuild.log"; exit 1; }
+DERIVED_DATA="${FEDERIS_IOS_DERIVED_DATA:-$OUT/DerivedData}"
+mkdir -p "$DERIVED_DATA"
+APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/NativeStorageHost.app"
+xcodebuild -project "$PACKAGE/Tests/NativeStorageHost/NativeStorageHost.xcodeproj" -scheme NativeStorageHost -destination "platform=iOS Simulator,id=$DEST" -configuration Debug -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build > "$OUT/xcodebuild.log" 2>&1 || { tail -60 "$OUT/xcodebuild.log"; exit 1; }
 codesign --verify --strict "$APP"
 python3 - "$APP" "$PACKAGE/Sources/FederisEdge/PrivacyInfo.xcprivacy" <<'PY'
 import pathlib, plistlib, sys
