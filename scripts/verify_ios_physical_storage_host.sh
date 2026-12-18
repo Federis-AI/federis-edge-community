@@ -4,7 +4,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PACKAGE="$ROOT/packages/swift"
-[[ $# == 3 ]] || { echo 'Usage: bash scripts/verify_ios_physical_storage_host.sh <device UDID> <team ID> <bundle ID you can sign>' >&2; exit 2; }
+[[ $# == 3 || ( $# == 4 && "$4" == "--deployment-review" ) ]] || {
+    echo 'Usage: bash scripts/verify_ios_physical_storage_host.sh <device UDID> <team ID> <bundle ID you can sign> [--deployment-review]' >&2
+    exit 2
+}
 DEST="$1" TEAM="$2" ID="$3"
 [[ "$DEST" =~ ^[0-9A-Fa-f-]{24,40}$ ]] || { echo 'Invalid device UDID' >&2; exit 2; }
 [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo 'Invalid team ID' >&2; exit 2; }
@@ -33,6 +36,43 @@ launch_and_collect() {
     echo "No fresh native test result within timeout: $OUT" >&2
     return 1
 }
+if [[ ${4:-} == --deployment-review ]]; then
+    launch_and_collect "deployment-$RUN.json" deployment.json --deployment-review
+    python3 - "$OUT/deployment.json" "$RUN" "$(xcodebuild -version | paste -sd' ' -)" <<'PYTHON'
+import json
+import sys
+import uuid
+
+with open(sys.argv[1]) as source:
+    report = json.load(source)
+if report.get("runID") != sys.argv[2] or "error" in report:
+    raise SystemExit(report.get("error", "Stale deployment evidence"))
+checks = {
+    "baseline-qualified", "quality-regression-held", "latency-regression-held", "latency-tolerance-accepted",
+    "stale-revision-rejected", "expired-candidate-rejected", "old-baseline-rejected", "fresh-recovery-qualified",
+}
+if set(report["checks"]) != checks:
+    raise SystemExit("Incomplete deployment review")
+baseline, candidate, recovery = (report[key] for key in ("baseline", "latencyCandidate", "recovery"))
+for field in ("artifactSHA256", "deviceProfile", "suiteSHA256", "modelID"):
+    if not baseline[field] == candidate[field] == recovery[field]:
+        raise SystemExit(f"Deployment evidence does not bind a common {field}")
+if not (baseline["runtimeRevision"] == recovery["runtimeRevision"] != candidate["runtimeRevision"]
+        and baseline["policyRevision"] < candidate["policyRevision"] < recovery["policyRevision"]
+        and candidate["worstMilliseconds"] > baseline["worstMilliseconds"]
+        and len({run["policySHA256"] for run in (baseline, candidate, recovery)}) == 3
+        and all(len(run["runIDs"]) == 3 for run in (baseline, candidate, recovery))
+        and len({uuid.UUID(run_id) for run in (baseline, candidate, recovery) for run_id in run["runIDs"]}) == 9):
+    raise SystemExit("Deployment evidence has incompatible runtime, policy or run identities")
+report["tool"] = sys.argv[3]
+with open(sys.argv[1], "w") as output:
+    json.dump(report, output, indent=2, sort_keys=True)
+    output.write("\n")
+print("PASS: physical iPhone deployment review")
+PYTHON
+    echo "Physical iPhone deployment evidence: $OUT/deployment.json"
+    exit 0
+fi
 launch_and_collect "result-$RUN.json" result.json
 launch_and_collect "storage-prepare-$RUN.json" prepare.json --storage-phase prepare
 launch_and_collect "storage-verify-$RUN.json" verify.json --storage-phase verify

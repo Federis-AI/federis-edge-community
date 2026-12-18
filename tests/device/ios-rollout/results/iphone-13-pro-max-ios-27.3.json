@@ -1,0 +1,61 @@
+{
+  "baseline": {
+    "artifactSHA256": "ff08d26a9692ac22afae99320fafd49612c9461db60c68fdc682686ef3e8cd45",
+    "deviceProfile": "iphone14-3.ios-27-3-0.24c69",
+    "modelID": "hf.99nY13Q8v4X0wH3ZBGLMJXp7LSYVzNCjl910YoTxxSc",
+    "policyRevision": 1,
+    "policySHA256": "c7155344db83637dd0216b7601630dc9ea87cece8b9b1dc29ea2d6b733149bbd",
+    "runIDs": [
+      "B5202741-B38C-45C8-9ABF-B2BE1C3E59D5",
+      "F70058C5-EEDF-4F57-AC39-AF2BFE10658E",
+      "6ADBBB09-5EC1-4571-A925-E21CDFA0665B"
+    ],
+    "runtimeRevision": "coreml-24c69-cpu",
+    "suiteSHA256": "96f1894a07e0f3b49da0513d1bd90d30dc0c975dcd3506c306055e2ffdf97777",
+    "worstMilliseconds": 39
+  },
+  "checks": [
+    "baseline-qualified",
+    "quality-regression-held",
+    "latency-regression-held",
+    "latency-tolerance-accepted",
+    "stale-revision-rejected",
+    "expired-candidate-rejected",
+    "old-baseline-rejected",
+    "fresh-recovery-qualified"
+  ],
+  "deviceModel": "iPhone14,3",
+  "latencyCandidate": {
+    "artifactSHA256": "ff08d26a9692ac22afae99320fafd49612c9461db60c68fdc682686ef3e8cd45",
+    "deviceProfile": "iphone14-3.ios-27-3-0.24c69",
+    "modelID": "hf.99nY13Q8v4X0wH3ZBGLMJXp7LSYVzNCjl910YoTxxSc",
+    "policyRevision": 3,
+    "policySHA256": "0021f8fc6973099ff36012b3553d1df30568e600af75ff8ac5f5bd6786ee1835",
+    "runIDs": [
+      "E65D2E67-01AE-4951-9565-7E511E2C073F",
+      "FE3F76AA-6833-4E15-8F6D-0F41CCDCDFB0",
+      "BF0A33B7-A0F5-4DF7-8591-F265196B9EF2"
+    ],
+    "runtimeRevision": "coreml-24c69-cpu-delay150ms",
+    "suiteSHA256": "96f1894a07e0f3b49da0513d1bd90d30dc0c975dcd3506c306055e2ffdf97777",
+    "worstMilliseconds": 237
+  },
+  "osVersion": "Version 27.3 (Build 24C69)",
+  "recovery": {
+    "artifactSHA256": "ff08d26a9692ac22afae99320fafd49612c9461db60c68fdc682686ef3e8cd45",
+    "deviceProfile": "iphone14-3.ios-27-3-0.24c69",
+    "modelID": "hf.99nY13Q8v4X0wH3ZBGLMJXp7LSYVzNCjl910YoTxxSc",
+    "policyRevision": 5,
+    "policySHA256": "693af707c12c79495b71af07114c66356b955f789780aea862351e7771517b7f",
+    "runIDs": [
+      "7E0F4EAB-0538-4062-B7DC-7B4E7F7E4B47",
+      "5ED8ED02-A755-4DEA-925E-B6AD7D372644",
+      "9354AE76-EBE1-4721-BCB9-0E30F8F1E3C6"
+    ],
+    "runtimeRevision": "coreml-24c69-cpu",
+    "suiteSHA256": "96f1894a07e0f3b49da0513d1bd90d30dc0c975dcd3506c306055e2ffdf97777",
+    "worstMilliseconds": 54
+  },
+  "runID": "D3D6A1F3-47BE-4CAF-A163-A1B468821802",
+  "tool": "Xcode 27.3 Build version 27C47"
+}
