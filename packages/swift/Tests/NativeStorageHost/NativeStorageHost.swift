@@ -149,6 +149,12 @@ private struct NativeStorageView: View {
         } else {
             runID = UUID()
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--storage-phase") {
+            let phase = index + 1 < CommandLine.arguments.count ? StorageRelaunchRunner.Phase(rawValue: CommandLine.arguments[index + 1]) : nil
+            guard let phase else { status = "FAIL: unknown storage phase"; return }
+            status = await StorageRelaunchRunner.run(phase, runID: runID)
+            return
+        }
         var checks: [String] = []
         var deviceChecks: [String] = []
         var observedFileProtection = "none"
@@ -322,6 +328,170 @@ private struct NativeStorageView: View {
             try data.write(to: documents.appendingPathComponent("latest-media-eval.json"), options: .atomic)
             try data.write(to: documents.appendingPathComponent("latest-assistant.json"), options: .atomic)
         } catch { status = "FAIL: cannot write local test result" }
+    }
+}
+
+/// Issue #3: storage acceptance split across two app processes. `prepare` enrolls and leaves state on disk;
+/// the script terminates the app; `verify` reopens that state in a new process, then removes the key.
+private enum StorageRelaunchRunner {
+    enum Phase: String { case prepare, verify }
+
+    /// Non-secret state the second process needs: signed bundles and the pinned public key, never the signing key.
+    private struct Handoff: Codable {
+        let processID: Int32, publicKey: Data, bundleV1: Data, bundleV2: Data
+    }
+
+    private struct Report: Codable {
+        let runID: String, phase: String, simulator: Bool, deviceModel: String, osVersion: String, processID: Int32
+        var status = "FAIL: not finished"
+        var checks: [String] = []
+        var fileProtection: [String: String] = [:]
+        var keychainAccessibility = "not-observed"
+        var backupExcluded = false
+    }
+
+    private static let namespace = "fixture"
+    private static let deniedText = "SECRET_DENIED_OUTPUT"
+
+    static func run(_ phase: Phase, runID: UUID) async -> String {
+        #if targetEnvironment(simulator)
+        let simulator = true
+        #else
+        let simulator = false
+        #endif
+        var report = Report(runID: runID.uuidString, phase: phase.rawValue, simulator: simulator, deviceModel: deviceModel(),
+                            osVersion: ProcessInfo.processInfo.operatingSystemVersionString, processID: getpid())
+        let app = "relaunch-\(runID.uuidString)"
+        do {
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let dir = support.appendingPathComponent(app, isDirectory: true)
+            switch phase {
+            case .prepare:
+                do { try await prepare(app: app, dir: dir, report: &report) }
+                catch { cleanUp(app: app, dir: dir); throw error }
+            case .verify:
+                defer { cleanUp(app: app, dir: dir) }
+                try await verify(app: app, dir: dir, report: &report)
+            }
+            report.status = "PASS: \(report.checks.count) \(phase.rawValue) checks"
+        } catch {
+            report.status = "FAIL: \(phase.rawValue) after \(report.checks.last ?? "start") (\(error is EdgeError ? String(describing: error) : "platform error"))"
+        }
+        do {
+            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: documents.appendingPathComponent("storage-\(phase.rawValue)-\(runID.uuidString).json"), options: .atomic)
+        } catch { return "FAIL: cannot write local test result" }
+        return report.status
+    }
+
+    private static func prepare(app: String, dir: URL, report: inout Report) async throws {
+        let vault = try AppleKeychainVault(applicationNamespace: app)
+        guard try await vault.existingKey(namespace: namespace) == nil else { throw EdgeError.auditUnavailable }
+        let stores = try await PlatformSecureStores.enroll(directory: dir, namespace: namespace, vault: vault)
+        report.checks.append("keychain-enrollment")
+
+        let authority = P256.Signing.PrivateKey()
+        let handoff = Handoff(processID: getpid(), publicKey: authority.publicKey.derRepresentation,
+                              bundleV1: try makeSignedPolicyBundle(revision: 1, key: authority),
+                              bundleV2: try makeSignedPolicyBundle(revision: 2, key: authority))
+        let edge = try await makeEdge(handoff.bundleV2, handoff, stores)
+        report.checks.append("policy-revision-2-activated")
+        try await requireDeniedOutputWithheld(edge)
+        report.checks.append("denied-output-withheld")
+        await edge.close()
+        try JSONEncoder().encode(handoff).write(to: dir.appendingPathComponent("handoff.json"), options: .atomic)
+    }
+
+    private static func verify(app: String, dir: URL, report: inout Report) async throws {
+        let handoff = try JSONDecoder().decode(Handoff.self, from: Data(contentsOf: dir.appendingPathComponent("handoff.json")))
+        guard handoff.processID != getpid() else { throw EdgeError.configInvalid }
+        report.checks.append("new-process")
+
+        // Read attributes before open(), which sets directory protection and backup exclusion again.
+        let auditURL = dir.appendingPathComponent("audit-\(namespace)")
+        for (label, url) in [("directory", dir), ("policy", dir.appendingPathComponent("policy-\(namespace)")), ("audit", auditURL)] {
+            let value = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey] as? FileProtectionType
+            report.fileProtection[label] = value?.rawValue ?? "none"
+        }
+        #if !targetEnvironment(simulator)
+        guard report.fileProtection.values.allSatisfy({ $0 == FileProtectionType.completeUntilFirstUserAuthentication.rawValue }) else { throw EdgeError.auditUnavailable }
+        report.checks.append("file-protection-persisted")
+        #endif
+        report.backupExcluded = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+        guard report.backupExcluded else { throw EdgeError.auditUnavailable }
+        report.checks.append("backup-exclusion-persisted")
+
+        var attributesQuery = keyQuery(app)
+        attributesQuery[kSecReturnAttributes as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(attributesQuery as CFDictionary, &item) == errSecSuccess,
+              let accessibility = (item as? [String: Any])?[kSecAttrAccessible as String] as? String else { throw EdgeError.auditUnavailable }
+        let deviceOnly = accessibility == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+        report.keychainAccessibility = deviceOnly ? "after-first-unlock-this-device-only" : "unexpected"
+        guard deviceOnly else { throw EdgeError.auditUnavailable }
+        report.checks.append("keychain-device-only")
+
+        let vault = try AppleKeychainVault(applicationNamespace: app)
+        let stores = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault)
+        let terminal = try await stores.audit.export(consent: true).last
+        guard terminal?.stage == "terminal", terminal?.reason == EdgeError.guardBlocked.rawValue else { throw EdgeError.auditUnavailable }
+        report.checks.append("audit-reopened-after-relaunch")
+
+        do {
+            _ = try await makeEdge(handoff.bundleV1, handoff, stores)
+            throw EdgeError.configInvalid
+        } catch let error as EdgeError where error == .policyRollback { report.checks.append("policy-rollback-denied-after-relaunch") }
+        // The current revision must still open, so the denial above is not just a broken store.
+        let edge = try await makeEdge(handoff.bundleV2, handoff, stores)
+        report.checks.append("current-policy-accepted-after-relaunch")
+        try await requireDeniedOutputWithheld(edge)
+        await edge.close()
+        guard try Data(contentsOf: auditURL).range(of: Data(deniedText.utf8)) == nil else { throw EdgeError.auditUnavailable }
+        report.checks.append("denied-output-withheld-after-relaunch")
+
+        guard SecItemDelete(keyQuery(app) as CFDictionary) == errSecSuccess else { throw EdgeError.auditUnavailable }
+        do { _ = try await PlatformSecureStores.open(directory: dir, namespace: namespace, vault: vault); throw EdgeError.configInvalid }
+        catch let error as EdgeError where error == .auditUnavailable { report.checks.append("missing-key-open-denied") }
+        do { _ = try await PlatformSecureStores.enroll(directory: dir, namespace: namespace, vault: vault); throw EdgeError.configInvalid }
+        catch let error as EdgeError where error == .auditUnavailable { report.checks.append("missing-key-over-ciphertext-denied") }
+    }
+
+    private static func makeEdge(_ bundle: Data, _ handoff: Handoff, _ stores: PlatformSecureStores) async throws -> SignedLocalEdge {
+        let verifier = try SwiftSignedPolicyVerifier(pinnedKeys: ["authority": handoff.publicKey], state: stores.policy, clock: SystemSwiftPolicyClock())
+        return try await SignedLocalEdge.initialize(
+            bundle: bundle, verifier: verifier, provider: HostProvider(), identity: HostIdentity(), resources: HostResources(),
+            guards: ["input": HostGuard(blocked: "blocked-in"), "output": HostGuard(blocked: deniedText)], audit: stores.audit
+        )
+    }
+
+    /// The allowed request proves the edge works; the denied one must throw instead of returning text.
+    private static func requireDeniedOutputWithheld(_ edge: SignedLocalEdge) async throws {
+        let allowed = try await edge.generate("allowed", purpose: "demo", classification: "public")
+        guard allowed.text == "approved-synthetic-output" else { throw EdgeError.configInvalid }
+        do {
+            _ = try await edge.generate("trigger-denied-output", purpose: "demo", classification: "public")
+            throw EdgeError.configInvalid
+        } catch let error as EdgeError where error == .guardBlocked {}
+    }
+
+    private static func keyQuery(_ app: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.federis.edge.\(app)",
+         kSecAttrAccount as String: namespace, kSecAttrSynchronizable as String: false]
+    }
+
+    private static func cleanUp(app: String, dir: URL) {
+        SecItemDelete(keyQuery(app) as CFDictionary)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private static func deviceModel() -> String {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
+        var info = utsname()
+        uname(&info)
+        return withUnsafePointer(to: &info.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+        }
     }
 }
 
