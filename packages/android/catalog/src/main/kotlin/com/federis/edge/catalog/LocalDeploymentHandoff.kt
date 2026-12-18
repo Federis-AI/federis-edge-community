@@ -18,6 +18,21 @@ object LocalDeploymentHandoff {
                          maxAdditionalLatencyMillis: Long, consent: Boolean): ByteArray {
         if (!consent) throw EdgeException(Reason.POLICY_DENIED)
         val result = LocalDeploymentRegression.compare(approved, candidate, maxAdditionalLatencyMillis)
+        return comparison(approved, candidate, maxAdditionalLatencyMillis, result)
+    }
+
+    /** Returns no file if the result changed while the user was deciding whether to share. */
+    fun exportComparisonIfStatusMatches(approved: LocalDeploymentDraft, candidate: LocalDeploymentDraft,
+                                        maxAdditionalLatencyMillis: Long, expectedStatus: DeploymentRegressionStatus,
+                                        consent: Boolean): ByteArray? {
+        if (!consent) throw EdgeException(Reason.POLICY_DENIED)
+        val result = LocalDeploymentRegression.compare(approved, candidate, maxAdditionalLatencyMillis)
+        if (result.status != expectedStatus) return null
+        return comparison(approved, candidate, maxAdditionalLatencyMillis, result)
+    }
+
+    private fun comparison(approved: LocalDeploymentDraft, candidate: LocalDeploymentDraft,
+                           maxAdditionalLatencyMillis: Long, result: DeploymentRegressionResult): ByteArray {
         return envelope("comparison").apply {
             addProperty("status", result.status.name)
             addProperty("approvedPolicySha256", approved.policyDigest)

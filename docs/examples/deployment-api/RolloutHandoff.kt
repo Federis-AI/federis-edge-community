@@ -41,7 +41,11 @@ suspend fun handOffRolloutReview(baseline: LocalDeploymentDraft, candidate: Loca
         baseline.runIds.size, candidate.runIds.size)
     val agreed = try { consent.confirm(summary) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
     if (!agreed) return RolloutHandoffOutcome(status, delivered = false)
-    val file = LocalDeploymentHandoff.exportComparison(baseline, candidate, maxAdditionalLatencyMillis, consent = true)
+    val file = LocalDeploymentHandoff.exportComparisonIfStatusMatches(
+        baseline, candidate, maxAdditionalLatencyMillis, expectedStatus = status, consent = true
+    ) ?: return RolloutHandoffOutcome(
+        LocalDeploymentRegression.compare(baseline, candidate, maxAdditionalLatencyMillis).status, delivered = false
+    )
     destination.deliver(file)
     return RolloutHandoffOutcome(status, delivered = true)
 }

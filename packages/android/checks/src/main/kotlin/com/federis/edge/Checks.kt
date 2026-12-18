@@ -520,6 +520,16 @@ fun main(args: Array<String>) = runBlocking {
         check(held.delivered && delivered.single().toString(Charsets.UTF_8).let { it.contains("\"status\":\"LATENCY_REGRESSION\"") && it.contains("\"reviewOnly\":true") && !it.contains("candidateForOwnerReview") })
         fails(Reason.POLICY_DENIED) { LocalDeploymentHandoff.exportComparison(baseline, slow, 0, false) }
     }
+    test("rollout handoff does not deliver if the candidate expires during consent") { _ ->
+        val baseline = rolloutDraft(1)
+        val candidate = rolloutDraft(2, "c", policyLifetimeMs = 3000)
+        val result = com.federis.edge.examples.handOffRolloutReview(baseline, candidate, 30_000, { summary ->
+            check(summary.status == DeploymentRegressionStatus.READY_FOR_OWNER_REVIEW)
+            delay(maxOf(0, candidate.policyExpiresAtMillis - System.currentTimeMillis() + 10))
+            true
+        }, { error("a changed comparison was delivered without renewed consent") })
+        check(!result.delivered && result.status == DeploymentRegressionStatus.CANDIDATE_POLICY_NOT_CURRENT)
+    }
     test("deployment evaluation binds current verified bytes and drops evidence across policy update") { f ->
         val feature = LocalFeature(Route("local", "runtime", "model", ProviderKind.LOCAL), "demo", "public")
         val p = policy(); val sdk = f.sdk(p, feature.configuration())

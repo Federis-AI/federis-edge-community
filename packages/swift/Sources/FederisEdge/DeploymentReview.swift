@@ -39,7 +39,7 @@ public enum ScopedDeploymentReview {
         guard edgeID(reviewReference), review.artifact == artifact, review.licenseReviewed, review.localRuntimeReviewed, (2...32).contains(minimumRuns), (1...300_000).contains(maximumMilliseconds),
               (minimumRuns...32).contains(reports.count), Set(reports.map(\.runID)).count == reports.count, environment.provenance == .hostReportedPhysicalModel, environment.modelArtifactSHA256 == artifact.sha256 else { throw EdgeError.policyDenied }
         let policy = try await edge.deploymentPolicy(route: route, purpose: purpose, classification: classification)
-        guard reports.allSatisfy({ $0.environment == environment && $0.binding == policy.binding && $0.route == route && $0.purpose == purpose && $0.classification == classification && $0.suiteDigest == suite.digest && $0.results.map(\.id) == suite.cases.map(\.id) && complete($0, maximumMilliseconds) }) else { throw EdgeError.policyDenied }
+        guard policy.binding.modelID == artifact.identity, reports.allSatisfy({ $0.environment == environment && $0.binding == policy.binding && $0.route == route && $0.purpose == purpose && $0.classification == classification && $0.suiteDigest == suite.digest && $0.results.map(\.id) == suite.cases.map(\.id) && complete($0, maximumMilliseconds) }) else { throw EdgeError.policyDenied }
         return ScopedDeploymentDraft(artifact: artifact, reviewReference: reviewReference, route: route, purpose: purpose, classification: classification, suiteDigest: suite.digest, environment: environment,
             runIDs: reports.map(\.runID), worstMilliseconds: reports.flatMap(\.results).compactMap(\.elapsedMilliseconds).max()!, minimumRuns: minimumRuns, maximumMilliseconds: maximumMilliseconds, policy: policy)
     }
