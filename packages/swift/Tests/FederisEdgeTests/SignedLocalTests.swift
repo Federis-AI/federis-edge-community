@@ -665,5 +665,169 @@ func emitSwiftAuditFixture() async throws {
         assertEqual(try await first.value.text, "approved"); assertEqual(try await second.value.text, "approved"); assertEqual(await p.calls, 2)
         count += 1; print("PASS Swift explicit signed concurrent admission, two approved calls and third denied before provider")
     }
+    do {
+        let artifact = try ScopedModelArtifact(
+            repository: "federis-ai/synthetic-fixture",
+            revision: String(repeating: "a", count: 40),
+            filename: "fixture.gguf",
+            sha256: String(repeating: "b", count: 64),
+            license: "Apache-2.0",
+            byteCount: 1024,
+            format: .gguf
+        )
+        let reviewed = ScopedModelReview(artifact: artifact, licenseReviewed: true, localRuntimeReviewed: true)
+        let unreviewed = ScopedModelReview(artifact: artifact, licenseReviewed: false, localRuntimeReviewed: true)
+        let runtime = try ScopedRuntimeProvisioning(runtimeID: "apple-metal", runtimeRevision: "rev-1", provisioned: true, supportedBackends: [.cpu, .gpu, .npu])
+        let unprovisioned = try ScopedRuntimeProvisioning(runtimeID: "apple-metal", runtimeRevision: "rev-1", provisioned: false, supportedBackends: [.cpu, .gpu])
+
+        assertEqual(try ScopedAcceleratorAdmission.requireAdmitted(routeID: "local", requestedBackend: .gpu, review: reviewed, runtime: runtime), .gpu)
+
+        let unreviewedDecision = try ScopedAcceleratorAdmission.assess(routeID: "local", requestedBackend: .gpu, review: unreviewed, runtime: runtime)
+        assertEqual(unreviewedDecision.admitted, false)
+        assertEqual(unreviewedDecision.denialReason, .policyDenied)
+
+        let unprovisionedDecision = try ScopedAcceleratorAdmission.assess(routeID: "local", requestedBackend: .gpu, review: reviewed, runtime: unprovisioned)
+        assertEqual(unprovisionedDecision.admitted, false)
+        assertEqual(unprovisionedDecision.denialReason, .providerUnavailable)
+
+        let unsupportedDecision = try ScopedAcceleratorAdmission.assess(routeID: "local", requestedBackend: .vulkan, review: reviewed, runtime: runtime, fallbackBackend: .cpu)
+        assertEqual(unsupportedDecision.admitted, false)
+        assertEqual(unsupportedDecision.denialReason, .providerUnavailable)
+        assertEqual(unsupportedDecision.fallbackBackend, .cpu)
+
+        let footprint = ScopedProcessTelemetry.currentMemoryFootprintBytes()
+        assertEqual(footprint > 0, true)
+        assertEqual(ScopedProcessTelemetry.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 0.5), 3.0)
+        assertEqual(ScopedProcessTelemetry.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 0.95), 5.0)
+        count += 1; print("PASS Swift accelerator route admission, unreviewed/unprovisioned denial, unsupported fallback and telemetry")
+    }
+    do {
+        let controller = ScopedSpeechSessionController()
+        let pcm = Data(repeating: 1, count: 1600)
+        await denied(.policyDenied) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .denied, consent: true) }
+        await denied(.policyDenied) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .granted, consent: false) }
+        await denied(.resourceLimit) { _ = try await controller.captureBounded(pcmBytes: Data(repeating: 1, count: 480_002), permission: .granted, consent: true) }
+        await controller.simulateInterruption()
+        await denied(.cancelled) { _ = try await controller.captureBounded(pcmBytes: pcm, permission: .granted, consent: true) }
+        assertEqual(await controller.hasBufferedAudio, false)
+        await controller.cleanup()
+        assertEqual(await controller.cleanedUp, true)
+
+        let werExact = ScopedSpeechQualityMetrics.wordErrorRate(reference: "hello world", hypothesis: "Hello, world!")
+        let werOneSub = ScopedSpeechQualityMetrics.wordErrorRate(reference: "hola mundo", hypothesis: "hola amigo")
+        assertEqual(werExact, 0.0)
+        assertEqual(werOneSub, 0.5)
+        assertEqual(ScopedSpeechQualityMetrics.characterErrorRate(reference: "bonjour", hypothesis: "bonjour"), 0.0)
+
+        let f = SignedFixture(); defer { f.cleanup() }
+        let fTts = SignedFixture(); defer { fTts.cleanup() }
+        let asr = try ScopedLocalMediaFeature(route: "local", providerID: "fake", modelID: "fake-model", purpose: "demo", classification: "public", kind: .audio,
+            guardMedia: { _ in true },
+            runtime: { attachment, _ in
+                if case .audio(let audio) = attachment {
+                    let tag = audio.bytes.first ?? 0
+                    let text = tag == 1 ? "status check complete" : (tag == 2 ? "verificacion completa" : "controle termine")
+                    return ScopedMediaText(text: text, outputTokens: 3)
+                }
+                throw EdgeError.configInvalid
+            })
+        let tts = try ScopedSpeechSynthesisFeature(route: "local", providerID: "fake", modelID: "fake-model", purpose: "demo", classification: "public",
+            guardAudio: { _ in true },
+            runtime: { _, _ in try ScopedPCM16Audio(Data(repeating: 2, count: 3200)) })
+        let edgeAsr = try await SignedLocalEdge.initialize(bundle: f.bundle(), verifier: f.verifier(), provider: asr.provider, identity: Scope(assurance: .platformVerified), resources: Resources(), guards: ["input": Check(), "output": Check()], audit: f.store())
+        let edgeTts = try await SignedLocalEdge.initialize(bundle: fTts.bundle(), verifier: fTts.verifier(), provider: tts.provider, identity: Scope(assurance: .platformVerified), resources: Resources(), guards: ["input": Check(), "output": Check()], audit: fTts.store())
+
+        let fixtures: [(String, UInt8, String)] = [("en-US", 1, "status check complete"), ("es-ES", 2, "verificacion completa"), ("fr-FR", 3, "controle termine")]
+        for (locale, marker, expected) in fixtures {
+            let captured = try await controller.captureBounded(pcmBytes: Data(repeating: marker, count: 1600), permission: .granted, consent: true)
+            let asrRes = try await asr.submit(.audio(captured), consent: true, edge: edgeAsr)
+            assertEqual(ScopedSpeechQualityMetrics.wordErrorRate(reference: expected, hypothesis: asrRes.text), 0.0)
+            let ttsAudio = try await tts.synthesize("\(locale): \(expected)", consent: true, edge: edgeTts)
+            assertEqual(ttsAudio.bytes.count, 3200)
+        }
+        await controller.cleanup()
+        assertEqual(await controller.hasBufferedAudio, false)
+        assertEqual(await controller.cleanedUp, true)
+        count += 1; print("PASS Swift offline multilingual speech: permission, consent, interruption, bounded capture, WER/CER and cleanup")
+    }
+    try await mixedMediaLibraryChecks()
+    count += 1
     return count
+}
+
+@MainActor private func mixedMediaLibraryChecks() async throws {
+    func denied(_ reason: EdgeError, _ block: () async throws -> Void) async {
+        do { try await block(); fatalError("expected denial") } catch { assertEqual(error as? EdgeError, reason) }
+    }
+
+    let batchPolicy = try ScopedMixedMediaBatchPolicy(maxItems: 8, maxVideoFramesPerClip: 4)
+    try batchPolicy.validate(totalItems: 6, videoFrameCount: 3)
+    await denied(.resourceLimit) { try batchPolicy.validate(totalItems: 9, videoFrameCount: 2) }
+    await denied(.resourceLimit) { try batchPolicy.validate(totalItems: 6, videoFrameCount: 5) }
+    await denied(.resourceLimit) { try batchPolicy.validate(totalItems: 2, videoFrameCount: 3) }
+
+    assertEqual(ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0"], retrievedIDs: ["img-1", "pdf-1", "vid-1-f0"], k: 3), 1.0)
+    assertEqual(ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0"], retrievedIDs: ["img-1", "pdf-1", "vid-1-f0"], k: 2), 0.5)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "Valve pressure 42 PSI", hypothesis: "valve pressure 42 psi"), 1.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "", hypothesis: "?"), 1.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "", hypothesis: "valve"), 0.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "valve", hypothesis: ""), 0.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "valve", hypothesis: "!?"), 0.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "valve pressure 42 psi", hypothesis: "valve pressure 40 psi"), 0.75)
+
+    let f = SignedFixture(); defer { f.cleanup() }
+    let t = f.now
+    let probe = RagProbe()
+    let text = try ScopedEmbeddingProvider(id: "fake", model: "fake-model", dimensions: 2) { query, _ in await probe.embed(query) }
+    let image = try ScopedImageEmbeddingFeature(
+        route: "second", providerID: "second-provider", modelID: "second-model", purpose: "demo", classification: "public",
+        dimensions: 2, spaceID: "fixture-space", guardImage: { _ in true },
+        runtime: { rgb, _ in rgb.bytes.first == 1 ? [1, 0] : [0, 1] }
+    )
+    let edge = try await SignedLocalEdge.initializeRouted(
+        bundle: envelope(policy(issued: t - 100, expiry: t + 60_000, extraRoute: true), f.signing),
+        verifier: f.verifier(),
+        providers: ["fake": text, "second-provider": image.provider],
+        defaultRoute: "local",
+        identity: Scope(assurance: .platformVerified),
+        resources: Resources(),
+        guards: ["input": Check(), "output": Check()],
+        audit: f.store(limit: 128)
+    )
+    func openEval() async throws -> ScopedDirectVisualIndex {
+        try await ScopedDirectVisualIndex.openPersistent(
+            edge: edge, textRoute: "local", textSpaceID: "fixture-space", image: image, access: probe,
+            capacity: 32, directory: f.dir, namespace: "eval", encryptionKey: f.encryption, consent: true
+        )
+    }
+    let index = try await openEval()
+    let apple = try ScopedRGB24Image(width: 2, height: 2, bytes: Data(repeating: 1, count: 12))
+    let orange = try ScopedRGB24Image(width: 2, height: 2, bytes: Data(repeating: 2, count: 12))
+    let inputs = [
+        ScopedVisualInput(id: "img-1") { apple },
+        ScopedVisualInput(id: "img-2") { orange },
+        ScopedVisualInput(id: "vid-1-f0", offsetMilliseconds: 0) { apple },
+        ScopedVisualInput(id: "vid-1-f1000", offsetMilliseconds: 1000) { orange },
+        ScopedVisualInput(id: "pdf-1") { apple }
+    ]
+    try await index.indexBatch(inputs, consent: true)
+    let hits = try await index.searchText("apple", consent: true, topK: 3)
+    let recall = ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0", "pdf-1"], retrievedIDs: hits.map(\.id), k: 3)
+    assertEqual(recall, 1.0)
+    await index.close()
+
+    // Deletion & revoked access after reopen
+    let reopened = try await openEval()
+    let reopenedHits = try await reopened.searchText("apple", consent: true, topK: 3)
+    assertEqual(ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0", "pdf-1"], retrievedIDs: reopenedHits.map(\.id), k: 3), 1.0)
+    try await reopened.clear()
+    await reopened.close()
+    let clearedAfter = try await openEval()
+    await denied(.configInvalid) { _ = try await clearedAfter.searchText("apple", consent: true, topK: 5) }
+    try await clearedAfter.indexBatch([ScopedVisualInput(id: "img-1") { apple }], consent: true)
+    await probe.deny()
+    await denied(.policyDenied) { _ = try await clearedAfter.searchText("apple", consent: true, topK: 5) }
+    await clearedAfter.close()
+    await edge.close()
+    print("PASS Swift mixed-media library evaluation: top-k recall, OCR accuracy, reopen, revocation, deletion and batch limits")
 }
