@@ -750,5 +750,84 @@ func emitSwiftAuditFixture() async throws {
         assertEqual(await controller.cleanedUp, true)
         count += 1; print("PASS Swift offline multilingual speech: permission, consent, interruption, bounded capture, WER/CER and cleanup")
     }
+    try await mixedMediaLibraryChecks()
+    count += 1
     return count
+}
+
+@MainActor private func mixedMediaLibraryChecks() async throws {
+    func denied(_ reason: EdgeError, _ block: () async throws -> Void) async {
+        do { try await block(); fatalError("expected denial") } catch { assertEqual(error as? EdgeError, reason) }
+    }
+
+    let batchPolicy = try ScopedMixedMediaBatchPolicy(maxItems: 8, maxVideoFramesPerClip: 4)
+    try batchPolicy.validate(totalItems: 6, videoFrameCount: 3)
+    await denied(.resourceLimit) { try batchPolicy.validate(totalItems: 9, videoFrameCount: 2) }
+    await denied(.resourceLimit) { try batchPolicy.validate(totalItems: 6, videoFrameCount: 5) }
+    await denied(.resourceLimit) { try batchPolicy.validate(totalItems: 2, videoFrameCount: 3) }
+
+    assertEqual(ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0"], retrievedIDs: ["img-1", "pdf-1", "vid-1-f0"], k: 3), 1.0)
+    assertEqual(ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0"], retrievedIDs: ["img-1", "pdf-1", "vid-1-f0"], k: 2), 0.5)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "Valve pressure 42 PSI", hypothesis: "valve pressure 42 psi"), 1.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "", hypothesis: "?"), 1.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "", hypothesis: "valve"), 0.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "valve", hypothesis: ""), 0.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "valve", hypothesis: "!?"), 0.0)
+    assertEqual(ScopedMediaSearchMetrics.ocrWordAccuracy(reference: "valve pressure 42 psi", hypothesis: "valve pressure 40 psi"), 0.75)
+
+    let f = SignedFixture(); defer { f.cleanup() }
+    let t = f.now
+    let probe = RagProbe()
+    let text = try ScopedEmbeddingProvider(id: "fake", model: "fake-model", dimensions: 2) { query, _ in await probe.embed(query) }
+    let image = try ScopedImageEmbeddingFeature(
+        route: "second", providerID: "second-provider", modelID: "second-model", purpose: "demo", classification: "public",
+        dimensions: 2, spaceID: "fixture-space", guardImage: { _ in true },
+        runtime: { rgb, _ in rgb.bytes.first == 1 ? [1, 0] : [0, 1] }
+    )
+    let edge = try await SignedLocalEdge.initializeRouted(
+        bundle: envelope(policy(issued: t - 100, expiry: t + 60_000, extraRoute: true), f.signing),
+        verifier: f.verifier(),
+        providers: ["fake": text, "second-provider": image.provider],
+        defaultRoute: "local",
+        identity: Scope(assurance: .platformVerified),
+        resources: Resources(),
+        guards: ["input": Check(), "output": Check()],
+        audit: f.store(limit: 128)
+    )
+    func openEval() async throws -> ScopedDirectVisualIndex {
+        try await ScopedDirectVisualIndex.openPersistent(
+            edge: edge, textRoute: "local", textSpaceID: "fixture-space", image: image, access: probe,
+            capacity: 32, directory: f.dir, namespace: "eval", encryptionKey: f.encryption, consent: true
+        )
+    }
+    let index = try await openEval()
+    let apple = try ScopedRGB24Image(width: 2, height: 2, bytes: Data(repeating: 1, count: 12))
+    let orange = try ScopedRGB24Image(width: 2, height: 2, bytes: Data(repeating: 2, count: 12))
+    let inputs = [
+        ScopedVisualInput(id: "img-1") { apple },
+        ScopedVisualInput(id: "img-2") { orange },
+        ScopedVisualInput(id: "vid-1-f0", offsetMilliseconds: 0) { apple },
+        ScopedVisualInput(id: "vid-1-f1000", offsetMilliseconds: 1000) { orange },
+        ScopedVisualInput(id: "pdf-1") { apple }
+    ]
+    try await index.indexBatch(inputs, consent: true)
+    let hits = try await index.searchText("apple", consent: true, topK: 3)
+    let recall = ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0", "pdf-1"], retrievedIDs: hits.map(\.id), k: 3)
+    assertEqual(recall, 1.0)
+    await index.close()
+
+    // Deletion & revoked access after reopen
+    let reopened = try await openEval()
+    let reopenedHits = try await reopened.searchText("apple", consent: true, topK: 3)
+    assertEqual(ScopedMediaSearchMetrics.recallAtK(expectedIDs: ["img-1", "vid-1-f0", "pdf-1"], retrievedIDs: reopenedHits.map(\.id), k: 3), 1.0)
+    try await reopened.clear()
+    await reopened.close()
+    let clearedAfter = try await openEval()
+    await denied(.configInvalid) { _ = try await clearedAfter.searchText("apple", consent: true, topK: 5) }
+    try await clearedAfter.indexBatch([ScopedVisualInput(id: "img-1") { apple }], consent: true)
+    await probe.deny()
+    await denied(.policyDenied) { _ = try await clearedAfter.searchText("apple", consent: true, topK: 5) }
+    await clearedAfter.close()
+    await edge.close()
+    print("PASS Swift mixed-media library evaluation: top-k recall, OCR accuracy, reopen, revocation, deletion and batch limits")
 }

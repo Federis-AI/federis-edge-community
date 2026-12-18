@@ -39,9 +39,47 @@ launch_and_collect() {
     return 1
 }
 launch_and_collect "result-$RUN.json" result.json
+python3 - "$OUT/result.json" "$RUN" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as evidence:
+    result = json.load(evidence)
+print(json.dumps(result, indent=2))
+storage_checks = {
+    "signed-policy-rollback-denied",
+    "persisted-policy-rollback-denied",
+    "denied-output-withheld",
+    "denial-audit-reopened",
+}
+if (result.get("runID") != sys.argv[2] or not result.get("status", "").startswith("PASS:")
+        or len(result.get("checks", [])) != 7 or not storage_checks <= set(result.get("deviceChecks", []))):
+    raise SystemExit("Native host verification failed")
+
+media = result.get("mediaEvalReport")
+if (not isinstance(media, dict) or media.get("runID") != sys.argv[2]
+        or media.get("indexedItems") != 11
+        or media.get("topKRecall") != 1.0 or media.get("ocrWordAccuracy") != 1.0
+        or media.get("recoveredVideoOffsetsMilliseconds") != [0, 1000]
+        or any(media.get(check) is not True for check in ("revokedAccessDenied", "deletionVerified", "batchLimitEnforced"))):
+    raise SystemExit("Mixed-media evaluation failed or its evidence is missing")
+
+assistant = result.get("assistantReport")
+assistant_checks = (
+    "deniedToolBlocked",
+    "boundedCancellation",
+    "memoryConsentDenied",
+    "memoryCiphertextVerified",
+    "cloudRoutingBlocked",
+)
+if (not isinstance(assistant, dict) or assistant.get("runID") != sys.argv[2]
+        or assistant.get("sequentialToolCalls") != 2
+        or assistant.get("memoryCountBeforeClear") != 1 or assistant.get("memoryCountAfterClear") != 0
+        or any(assistant.get(check) is not True for check in assistant_checks)):
+    raise SystemExit("Assistant and opt-in memory checks failed or their evidence is missing")
+PY
 launch_and_collect "storage-prepare-$RUN.json" prepare.json --storage-phase prepare
 launch_and_collect "storage-verify-$RUN.json" verify.json --storage-phase verify
-cat "$OUT/result.json"
 python3 "$ROOT/scripts/verify_ios_storage_evidence.py" --self-test
 python3 "$ROOT/scripts/verify_ios_storage_evidence.py" --environment simulator --run-id "$RUN" --results "$OUT" \
     --tool "$(xcodebuild -version | paste -sd' ' -)" --source "$(git -C "$ROOT" describe --always --dirty --abbrev=12 --exclude '*')"

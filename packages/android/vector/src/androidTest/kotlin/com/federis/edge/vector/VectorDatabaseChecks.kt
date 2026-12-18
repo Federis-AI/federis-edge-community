@@ -115,6 +115,40 @@ class VectorDatabaseChecks : Instrumentation() {
                 check(modelCalls == beforeCalls); passed("RAG facade requires explicit administrative authorization")
                 edge!!.close(); edge = null; policyFile.deleteRecursively()
                 AndroidVectorDatabase.uninstall(targetContext, id, access)
+
+                // Mixed-media library evaluation (Issue #8): images, video frames, scanned PDFs, top-k, reopen latency, revocation, deletion, batch limits
+                val evalDb = AndroidVectorDatabase.install(targetContext, "${id}_eval", access)
+                try {
+                    val evalId = RagIndexIdentity("embedding", "pinned-embedding-v1", 2, "rag", "private", 512, 64)
+                    val col = evalDb.createCollection("mixed_library", evalId, RagStorageLimits(maxChunks = 16, maxBytes = 1_000_000))
+                    var rev = 0L
+                    val tIdx0 = android.os.SystemClock.elapsedRealtimeNanos()
+                    for (i in 1..6) col.replace("img-$i", listOf(RagStoredChunk("img-$i", 0, "image-$i", if (i <= 3) doubleArrayOf(1.0, 0.0) else doubleArrayOf(0.0, 1.0))), rev++)
+                    for (f in 0 until 4) col.replace("vid-1-f$f", listOf(RagStoredChunk("vid-1-f$f", f, "frame-$f", if (f < 2) doubleArrayOf(1.0, 0.0) else doubleArrayOf(0.0, 1.0))), rev++)
+                    col.replace("pdf-1", listOf(RagStoredChunk("pdf-1", 0, "Valve pressure 42 PSI nominal", doubleArrayOf(1.0, 0.0))), rev++)
+                    val idxMs = (android.os.SystemClock.elapsedRealtimeNanos() - tIdx0) / 1_000_000L
+                    try { col.replace("overflow", List(20) { RagStoredChunk("overflow", it, "x", doubleArrayOf(1.0, 0.0)) }, rev); error("Expected batch limit") }
+                    catch (e: RagException) { check(e.reason == RagReason.RESOURCE_LIMIT) }
+                    col.close(); evalDb.close()
+
+                    val tRe0 = android.os.SystemClock.elapsedRealtimeNanos()
+                    val evalReopen = AndroidVectorDatabase.open(targetContext, "${id}_eval", access)
+                    val evalCol = evalReopen.openCollection("mixed_library", evalId)
+                    var allowPdf = true
+                    val acl = DocumentAccess { docId, _ -> allowPdf || docId != "pdf-1" }
+                    val topK = evalCol.search(doubleArrayOf(1.0, 0.0), 6, 0.5, acl)
+                    val reopenMs = (android.os.SystemClock.elapsedRealtimeNanos() - tRe0) / 1_000_000L
+                    check(topK.map { it.documentId }.toSet() == setOf("img-1", "img-2", "img-3", "vid-1-f0", "vid-1-f1", "pdf-1"))
+                    allowPdf = false
+                    try { evalCol.search(doubleArrayOf(1.0, 0.0), 6, 0.5, acl); error("Expected revoked ACL denial") }
+                    catch (e: RagException) { check(e.reason == RagReason.ACCESS_DENIED) }
+                    evalCol.close(); evalReopen.deleteCollection("mixed_library")
+                    check(evalReopen.listCollections().isEmpty())
+                    evalReopen.uninstall()
+                    passed("Mixed-media library eval (11 items, idx=${idxMs}ms, reopen=${reopenMs}ms, topK=1.0, revoke/delete/batchLimit OK)")
+                } finally {
+                    runCatching { AndroidVectorDatabase.uninstall(targetContext, "${id}_eval", access) }
+                }
             }
             result = Activity.RESULT_OK; report = "PASS: $count native Android vector database checks\n"
         } catch (e: Exception) { android.util.Log.e("FederisVectorChecks", "native synthetic test failure", e); report = "FAIL: native vector database after $count checks (${e.javaClass.simpleName})\n" }

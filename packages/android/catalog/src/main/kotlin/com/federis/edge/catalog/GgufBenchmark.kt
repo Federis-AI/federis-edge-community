@@ -1,7 +1,9 @@
 package com.federis.edge.catalog
 
 import com.federis.edge.Completion
+import com.federis.edge.EdgeException
 import com.federis.edge.Reason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlin.math.ceil
@@ -17,12 +19,76 @@ data class GgufBenchmarkReport(val modelId:String,val samples:List<GgufBenchmark
     /** End-to-end wall rate includes governance, prefill, decode and audit. Not decoder throughput. */
     val wallTokensPerSecond:Double? get()=approved.sumOf{it.elapsedMs}.takeIf{it>0}?.let{approved.sumOf{it.generatedTokens!!}*1000.0/it}
 }
+/** [failureReason] holds a domain reason code or `UNEXPECTED_FAILURE` when an entry throws. */
+data class GgufMatrixResult(
+    val deviceId: String,
+    val modelId: String,
+    val modelRevision: String,
+    val modelLicense: String,
+    val architecture: String,
+    val quantization: String,
+    val runtimeId: String,
+    val runtimeRevision: String,
+    val runtimeLicenses: Set<String>,
+    val report: GgufBenchmarkReport?,
+    val failureReason: String?
+)
+
 object GgufBenchmark {
     private val prompts=listOf("What is 2 plus 2? Answer briefly.","List the first five positive integers.","Describe a triangle in one short sentence.")
     /** Sequential public synthetic workload only; no retries or raw content retention. */
     suspend fun run(artifact:ModelArtifact,repeats:Int=1,clockNanos:()->Long=System::nanoTime,
                     invoke:suspend (String)->GgufBenchmarkOutcome):GgufBenchmarkReport {
         require(artifact in LlamaDevelopmentApproval.reviewedArtifacts && repeats in 1..3)
+        return runUnchecked(artifact, repeats, clockNanos, invoke)
+    }
+
+    /** Evaluates pinned matrix entries and reports performance or failures by device, model, and runtime. */
+    suspend fun runMatrix(
+        deviceId: String,
+        entries: List<GgufMatrixEntry> = GgufCompatibilityCatalog.pinnedEntries,
+        repeats: Int = 1,
+        clockNanos: () -> Long = System::nanoTime,
+        invoke: suspend (GgufMatrixEntry, String) -> GgufBenchmarkOutcome
+    ): List<GgufMatrixResult> {
+        require(deviceId.isNotBlank() && entries.isNotEmpty() && repeats in 1..5)
+        return entries.map { entry ->
+            var failureReason: String? = null
+            val report = try {
+                runUnchecked(entry.artifact, repeats, clockNanos) { prompt -> invoke(entry, prompt) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                failureReason = when (e) {
+                    is EdgeException -> e.reason.name
+                    is CatalogException -> e.reason.name
+                    else -> "UNEXPECTED_FAILURE"
+                }
+                null
+            }
+            GgufMatrixResult(
+                deviceId = deviceId,
+                modelId = entry.artifact.identity,
+                modelRevision = entry.artifact.revision,
+                modelLicense = entry.artifact.license.orEmpty(),
+                architecture = entry.architecture,
+                quantization = entry.quantization,
+                runtimeId = entry.runtimeId,
+                runtimeRevision = entry.runtimeRevision,
+                runtimeLicenses = entry.runtimeLicenses,
+                report = report,
+                failureReason = failureReason
+            )
+        }
+    }
+
+    private suspend fun runUnchecked(
+        artifact: ModelArtifact,
+        repeats: Int,
+        clockNanos: () -> Long,
+        invoke: suspend (String) -> GgufBenchmarkOutcome
+    ): GgufBenchmarkReport {
         val samples=mutableListOf<GgufBenchmarkSample>()
         repeat(repeats){for(prompt in prompts){
             currentCoroutineContext().ensureActive(); val start=clockNanos();val result=invoke(prompt);val duration=clockNanos()-start
