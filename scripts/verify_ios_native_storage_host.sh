@@ -56,6 +56,20 @@ if (not isinstance(media, dict) or media.get("runID") != sys.argv[2]
         or media.get("recoveredVideoOffsetsMilliseconds") != [0, 1000]
         or any(media.get(check) is not True for check in ("revokedAccessDenied", "deletionVerified", "batchLimitEnforced"))):
     raise SystemExit("Mixed-media evaluation failed or its evidence is missing")
+
+assistant = result.get("assistantReport")
+assistant_checks = (
+    "deniedToolBlocked",
+    "boundedCancellation",
+    "memoryConsentDenied",
+    "memoryCiphertextVerified",
+    "cloudRoutingBlocked",
+)
+if (not isinstance(assistant, dict) or assistant.get("runID") != sys.argv[2]
+        or assistant.get("sequentialToolCalls") != 2
+        or assistant.get("memoryCountBeforeClear") != 1 or assistant.get("memoryCountAfterClear") != 0
+        or any(assistant.get(check) is not True for check in assistant_checks)):
+    raise SystemExit("Assistant and opt-in memory checks failed or their evidence is missing")
 PY
         echo "Native simulator storage evidence: $OUT/result.json"
         exit 0

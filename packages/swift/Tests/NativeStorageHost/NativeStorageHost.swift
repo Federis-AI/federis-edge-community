@@ -64,6 +64,7 @@ private struct NativeStorageView: View {
     @State private var benchmarkResults: [ScopedAcceleratorTelemetry] = []
     @State private var speechSummary = "Running offline multilingual speech checks…"
     @State private var speechSamples: [ScopedSpeechBenchmarkSample] = []
+    @State private var assistantSummary = "Running assistant and opt-in memory checks…"
     @State private var mediaSummary = "Running mixed-media library evaluation…"
 
     var body: some View {
@@ -127,6 +128,9 @@ private struct NativeStorageView: View {
                 Divider()
                 Text(mediaSummary)
                     .font(.caption.monospaced())
+                Divider()
+                Text(assistantSummary)
+                    .font(.caption.monospaced())
             }
             .padding()
         }
@@ -135,9 +139,12 @@ private struct NativeStorageView: View {
 
     @MainActor private func run() async {
         let runID: UUID
-        if let index = CommandLine.arguments.firstIndex(of: "--run-id"),
-           index + 1 < CommandLine.arguments.count,
-           let parsed = UUID(uuidString: CommandLine.arguments[index + 1]) {
+        if let index = CommandLine.arguments.firstIndex(of: "--run-id") {
+            guard index + 1 < CommandLine.arguments.count,
+                  let parsed = UUID(uuidString: CommandLine.arguments[index + 1]) else {
+                status = "FAIL: --run-id requires a valid UUID"
+                return
+            }
             runID = parsed
         } else {
             runID = UUID()
@@ -269,6 +276,16 @@ private struct NativeStorageView: View {
             if status.hasPrefix("PASS:") { status = mediaSummary }
         }
 
+        var assistantReport: AssistantMemoryReport?
+        do {
+            let report = try await AssistantMemoryRunner.runAll(runID: runID)
+            assistantReport = report
+            assistantSummary = "PASS: typed tools, authorization, cancellation, opt-in memory and local routing (\(report.deviceModel))"
+        } catch {
+            assistantSummary = "FAIL: assistant/memory (\(error))"
+            if status.hasPrefix("PASS:") { status = assistantSummary }
+        }
+
         do {
             let documents = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             var result: [String: Any] = [
@@ -294,11 +311,16 @@ private struct NativeStorageView: View {
                 let encoded = try JSONEncoder().encode(mediaEvalReport)
                 result["mediaEvalReport"] = try JSONSerialization.jsonObject(with: encoded)
             }
+            if let assistantReport {
+                let encoded = try JSONEncoder().encode(assistantReport)
+                result["assistantReport"] = try JSONSerialization.jsonObject(with: encoded)
+            }
             let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: documents.appendingPathComponent("result-\(runID.uuidString).json"), options: .atomic)
             try data.write(to: documents.appendingPathComponent("latest-benchmark.json"), options: .atomic)
             try data.write(to: documents.appendingPathComponent("latest-speech.json"), options: .atomic)
             try data.write(to: documents.appendingPathComponent("latest-media-eval.json"), options: .atomic)
+            try data.write(to: documents.appendingPathComponent("latest-assistant.json"), options: .atomic)
         } catch { status = "FAIL: cannot write local test result" }
     }
 }
@@ -1231,6 +1253,208 @@ private enum MediaLibraryEvalRunner {
             topKRecall: result.recall, ocrWordAccuracy: ocrAccuracy, revokedAccessDenied: result.revokedAccessDenied,
             deletionVerified: result.deletionVerified, batchLimitEnforced: itemLimitEnforced && frameLimitEnforced,
             recoveredVideoOffsetsMilliseconds: result.videoOffsets
+        )
+    }
+}
+
+private struct AssistantMemoryReport: Encodable, Sendable {
+    let runID: String
+    let deviceModel: String
+    let osVersion: String
+    let sequentialToolCalls: Int
+    let sequentialLatencyMs: Double
+    let deniedToolBlocked: Bool
+    let boundedCancellation: Bool
+    let memoryConsentDenied: Bool
+    let memoryCiphertextVerified: Bool
+    let memoryFileProtection: String?
+    let memoryCountBeforeClear: Int
+    let memoryCountAfterClear: Int
+    let cloudRoutingBlocked: Bool
+}
+
+private enum AssistantMemoryRunner {
+    private actor ToolProbe {
+        private(set) var calls = 0
+        func invoke(_ call: ScopedToolCall) throws -> String {
+            guard call.arguments["item"] == .text("apples"),
+                  call.arguments["includeLocation"] == (call.id == "c2" ? .boolean(false) : nil) else {
+                throw EdgeError.configInvalid
+            }
+            calls += 1
+            return "47 apples"
+        }
+    }
+
+    private actor SequenceProvider: ScopedLocalProvider {
+        nonisolated let id = "fake", model = "fixture-model"
+        private var replies: [String]
+        private let entered: AsyncStream<Void>.Continuation?
+        private(set) var calls = 0
+
+        init(_ replies: [String], entered: AsyncStream<Void>.Continuation? = nil) {
+            self.replies = replies
+            self.entered = entered
+        }
+
+        func generate(_ input: String, limits: ScopedLimits) async throws -> ScopedResponse {
+            calls += 1
+            if let entered {
+                entered.yield(())
+                try await Task.sleep(for: .seconds(30))
+            }
+            guard !replies.isEmpty else { throw EdgeError.providerUnavailable }
+            return ScopedResponse(text: replies.removeFirst(), outputTokens: 4, provider: id, model: model)
+        }
+    }
+
+    static func runAll(runID: UUID) async throws -> AssistantMemoryReport {
+        let manager = FileManager.default
+        let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let app = "assistant-\(UUID().uuidString)"
+        let dir = support.appendingPathComponent(app, isDirectory: true)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.federis.edge.\(app)",
+            kSecAttrSynchronizable as String: false
+        ]
+        defer {
+            SecItemDelete(query as CFDictionary)
+            try? manager.removeItem(at: dir)
+        }
+
+        let vault = try AppleKeychainVault(applicationNamespace: app)
+        let authority = P256.Signing.PrivateKey()
+        let pinnedKeys = ["authority": authority.publicKey.derRepresentation]
+        let guards = ["input": HostGuard(blocked: "blocked-in"), "output": HostGuard(blocked: "SECRET_DENIED_OUTPUT")]
+
+        let probe = ToolProbe()
+        let tool = try ScopedTool(
+            name: "lookup",
+            description: "Read synthetic inventory",
+            parameters: ["item": .string, "includeLocation": .boolean],
+            required: ["item"]
+        ) { call in try await probe.invoke(call) }
+
+        let call1 = "{\"id\":\"c1\",\"tool\":\"lookup\",\"arguments\":{\"item\":\"apples\"}}"
+        let call2 = "{\"id\":\"c2\",\"tool\":\"lookup\",\"arguments\":{\"item\":\"apples\",\"includeLocation\":false}}"
+        let seqProvider = SequenceProvider([call1, call2, "{\"final\":\"47 apples\"}", call1, "{\"final\":\"47 apples\"}"])
+        let stores1 = try await PlatformSecureStores.enroll(directory: dir, namespace: "asst1", vault: vault)
+        let edge1 = try await SignedLocalEdge.initialize(
+            bundle: try makeSignedPolicyBundle(revision: 1, key: authority),
+            verifier: try SwiftSignedPolicyVerifier(pinnedKeys: pinnedKeys, state: stores1.policy, clock: SystemSwiftPolicyClock()),
+            provider: seqProvider, identity: HostIdentity(), resources: HostResources(), guards: guards, audit: stores1.audit
+        )
+        let assistant = ScopedLocalAssistant(edge: edge1, route: "local", purpose: "demo", classification: "public")
+
+        // 1. Typed & sequential tool calls
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let seqRes = try await assistant.chat(prompt: "stock", tools: [tool], authorize: { _, _ in true }, maxToolCalls: 2)
+        let sequentialMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        guard seqRes.text == "47 apples", await probe.calls == 2 else { throw EdgeError.configInvalid }
+
+        // 2. Opt-in memory persistence + clear
+        _ = try await PlatformSecureStores.enroll(directory: dir, namespace: "memkey", vault: vault)
+        guard let memoryKey = try await vault.existingKey(namespace: "memkey") else {
+            throw EdgeError.auditUnavailable
+        }
+        let encKey = Data(memoryKey.prefix(32))
+        let memory = try ScopedConversationMemory(directory: dir, namespace: "mem", purpose: "demo", classification: "public", encryptionKey: encKey)
+        let memoryPrompt = "remember stock"
+        let expectedAnswer = "47 apples"
+        var memoryConsentDenied = false
+        do {
+            _ = try await assistant.chatRemembered(prompt: memoryPrompt, memory: memory, consent: false,
+                                                   tools: [tool], authorize: { _, _ in true }, maxToolCalls: 2)
+        } catch let error as EdgeError where error == .policyDenied {
+            memoryConsentDenied = true
+        }
+        guard memoryConsentDenied, await seqProvider.calls == 3, await probe.calls == 2,
+              try await memory.count(consent: true) == 0 else { throw EdgeError.policyDenied }
+        let memRes = try await assistant.chatRemembered(prompt: memoryPrompt, memory: memory, consent: true,
+                                                       tools: [tool], authorize: { _, _ in true }, maxToolCalls: 2)
+        guard memRes.text == expectedAnswer, await seqProvider.calls == 5, await probe.calls == 3 else {
+            throw EdgeError.configInvalid
+        }
+        let memoryFile = dir.appendingPathComponent("memory-mem")
+        let ciphertext = try Data(contentsOf: memoryFile)
+        guard !ciphertext.isEmpty, ciphertext.range(of: Data(memoryPrompt.utf8)) == nil,
+              ciphertext.range(of: Data(expectedAnswer.utf8)) == nil else { throw EdgeError.auditUnavailable }
+        let memoryFileProtection: String?
+        #if targetEnvironment(simulator)
+        memoryFileProtection = nil
+        #else
+        let attributes = try manager.attributesOfItem(atPath: memoryFile.path)
+        guard let protection = attributes[.protectionKey] as? FileProtectionType,
+              protection == .completeUntilFirstUserAuthentication else { throw EdgeError.auditUnavailable }
+        memoryFileProtection = protection.rawValue
+        #endif
+        let reopenedMem = try ScopedConversationMemory(directory: dir, namespace: "mem", purpose: "demo", classification: "public", encryptionKey: encKey)
+        let countBeforeClear = try await reopenedMem.count(consent: true)
+        try await reopenedMem.clear()
+        let reopenedAfterClear = try ScopedConversationMemory(directory: dir, namespace: "mem", purpose: "demo", classification: "public", encryptionKey: encKey)
+        let countAfterClear = try await reopenedAfterClear.count(consent: true)
+        guard countBeforeClear == 1, countAfterClear == 0 else { throw EdgeError.auditUnavailable }
+
+        // 3. No automatic cloud routing
+        var cloudRoutingBlocked = false
+        do {
+            _ = try await edge1.generateCloud("hello", purpose: "demo", classification: "public", route: "local") { _ in true }
+        } catch let error as EdgeError where error == .policyDenied {
+            cloudRoutingBlocked = await seqProvider.calls == 5
+        }
+        await edge1.close()
+
+        // 4. Tool authorization denial
+        let stores2 = try await PlatformSecureStores.enroll(directory: dir, namespace: "asst2", vault: vault)
+        let deniedEdge = try await SignedLocalEdge.initialize(
+            bundle: try makeSignedPolicyBundle(revision: 1, key: authority),
+            verifier: try SwiftSignedPolicyVerifier(pinnedKeys: pinnedKeys, state: stores2.policy, clock: SystemSwiftPolicyClock()),
+            provider: SequenceProvider([call1]), identity: HostIdentity(), resources: HostResources(), guards: guards, audit: stores2.audit
+        )
+        let deniedAssistant = ScopedLocalAssistant(edge: deniedEdge, route: "local", purpose: "demo", classification: "public")
+        var deniedToolBlocked = false
+        do { _ = try await deniedAssistant.chat(prompt: "stock", tools: [tool], authorize: { _, _ in false }) }
+        catch let e as EdgeError where e == .policyDenied { deniedToolBlocked = (await probe.calls == 3) }
+        await deniedEdge.close()
+
+        // 5. Bounded cancellation
+        let stores3 = try await PlatformSecureStores.enroll(directory: dir, namespace: "asst3", vault: vault)
+        let (providerEntries, entrySignal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let cancelEdge = try await SignedLocalEdge.initialize(
+            bundle: try makeSignedPolicyBundle(revision: 1, key: authority),
+            verifier: try SwiftSignedPolicyVerifier(pinnedKeys: pinnedKeys, state: stores3.policy, clock: SystemSwiftPolicyClock()),
+            provider: SequenceProvider([call1], entered: entrySignal), identity: HostIdentity(),
+            resources: HostResources(), guards: guards, audit: stores3.audit
+        )
+        let cancelAssistant = ScopedLocalAssistant(edge: cancelEdge, route: "local", purpose: "demo", classification: "public")
+        let task = Task {
+            defer { entrySignal.finish() }
+            return try await cancelAssistant.chat(prompt: "stock", tools: [tool], authorize: { _, _ in true })
+        }
+        var entries = providerEntries.makeAsyncIterator()
+        let didEnter = await entries.next() != nil
+        task.cancel()
+        var boundedCancellation = false
+        do { _ = try await task.value }
+        catch is CancellationError { boundedCancellation = true }
+        catch let e as EdgeError where e == .cancelled { boundedCancellation = true }
+        await cancelEdge.close()
+
+        guard cloudRoutingBlocked, deniedToolBlocked, didEnter, boundedCancellation,
+              await probe.calls == 3 else { throw EdgeError.policyDenied }
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let model = withUnsafePointer(to: &systemInfo.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+        }
+        return AssistantMemoryReport(
+            runID: runID.uuidString, deviceModel: model, osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            sequentialToolCalls: 2, sequentialLatencyMs: sequentialMs, deniedToolBlocked: deniedToolBlocked,
+            boundedCancellation: boundedCancellation, memoryConsentDenied: memoryConsentDenied,
+            memoryCiphertextVerified: true, memoryFileProtection: memoryFileProtection,
+            memoryCountBeforeClear: countBeforeClear, memoryCountAfterClear: countAfterClear,
+            cloudRoutingBlocked: cloudRoutingBlocked
         )
     }
 }
