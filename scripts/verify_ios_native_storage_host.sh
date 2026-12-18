@@ -32,7 +32,31 @@ RESULT="$DATA/Documents/result-$RUN.json"
 for ((i=0; i<60; i++)); do
     if [[ -f "$RESULT" ]]; then
         cp "$RESULT" "$OUT/result.json"
-        python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps(r,indent=2)); sys.exit(0 if r["runID"]==sys.argv[2] and r["status"].startswith("PASS:") and len(r["checks"])==7 and {"signed-policy-rollback-denied","persisted-policy-rollback-denied","denied-output-withheld","denial-audit-reopened"} <= set(r["deviceChecks"]) else 1)' "$OUT/result.json" "$RUN"
+        python3 - "$OUT/result.json" "$RUN" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as evidence:
+    result = json.load(evidence)
+print(json.dumps(result, indent=2))
+storage_checks = {
+    "signed-policy-rollback-denied",
+    "persisted-policy-rollback-denied",
+    "denied-output-withheld",
+    "denial-audit-reopened",
+}
+if (result.get("runID") != sys.argv[2] or not result.get("status", "").startswith("PASS:")
+        or len(result.get("checks", [])) != 7 or not storage_checks <= set(result.get("deviceChecks", []))):
+    raise SystemExit("Native host verification failed")
+
+media = result.get("mediaEvalReport")
+if (not isinstance(media, dict) or media.get("runID") != sys.argv[2]
+        or media.get("indexedItems") != 11
+        or media.get("topKRecall") != 1.0 or media.get("ocrWordAccuracy") != 1.0
+        or media.get("recoveredVideoOffsetsMilliseconds") != [0, 1000]
+        or any(media.get(check) is not True for check in ("revokedAccessDenied", "deletionVerified", "batchLimitEnforced"))):
+    raise SystemExit("Mixed-media evaluation failed or its evidence is missing")
+PY
         echo "Native simulator storage evidence: $OUT/result.json"
         exit 0
     fi

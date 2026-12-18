@@ -9,6 +9,8 @@ import Metal
 import MetalPerformanceShaders
 import CoreML
 import AVFoundation
+import PDFKit
+import Vision
 
 /// Independent app consumer for simulator and physical iPhone validation. Uses only synthetic data and a unique private test namespace.
 @main struct NativeStorageHost: App {
@@ -62,6 +64,7 @@ private struct NativeStorageView: View {
     @State private var benchmarkResults: [ScopedAcceleratorTelemetry] = []
     @State private var speechSummary = "Running offline multilingual speech checks…"
     @State private var speechSamples: [ScopedSpeechBenchmarkSample] = []
+    @State private var mediaSummary = "Running mixed-media library evaluation…"
 
     var body: some View {
         ScrollView {
@@ -121,6 +124,9 @@ private struct NativeStorageView: View {
                     .background(Color.secondary.opacity(0.1))
                     .cornerRadius(8)
                 }
+                Divider()
+                Text(mediaSummary)
+                    .font(.caption.monospaced())
             }
             .padding()
         }
@@ -251,6 +257,18 @@ private struct NativeStorageView: View {
             if status.hasPrefix("PASS:") { status = speechSummary }
         }
 
+        var mediaEvalReport: MediaLibraryEvalReport?
+        do {
+            let report = try await MediaLibraryEvalRunner.runAll(runID: runID)
+            mediaEvalReport = report
+            mediaSummary = String(format: "PASS: %d media items | index %.1f ms | reopen and query %.1f ms | recall %.2f | OCR %.2f",
+                                  report.indexedItems, report.indexingLatencyMs, report.reopenLatencyMs,
+                                  report.topKRecall, report.ocrWordAccuracy)
+        } catch {
+            mediaSummary = "FAIL: media evaluation (\(error))"
+            if status.hasPrefix("PASS:") { status = mediaSummary }
+        }
+
         do {
             let documents = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             var result: [String: Any] = [
@@ -272,10 +290,15 @@ private struct NativeStorageView: View {
                     result["speechReport"] = obj
                 }
             }
+            if let mediaEvalReport {
+                let encoded = try JSONEncoder().encode(mediaEvalReport)
+                result["mediaEvalReport"] = try JSONSerialization.jsonObject(with: encoded)
+            }
             let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: documents.appendingPathComponent("result-\(runID.uuidString).json"), options: .atomic)
             try data.write(to: documents.appendingPathComponent("latest-benchmark.json"), options: .atomic)
             try data.write(to: documents.appendingPathComponent("latest-speech.json"), options: .atomic)
+            try data.write(to: documents.appendingPathComponent("latest-media-eval.json"), options: .atomic)
         } catch { status = "FAIL: cannot write local test result" }
     }
 }
@@ -947,5 +970,267 @@ private enum OfflineSpeechRunner {
         if result.count >= 2 { return result }
         return Data(repeating: 0x10, count: 3200)
         #endif
+    }
+}
+
+private struct MediaLibraryEvalReport: Sendable, Codable, Equatable {
+    let runID: UUID
+    let deviceModel: String
+    let osVersion: String
+    let indexedItems: Int
+    let indexingLatencyMs: Double
+    let reopenLatencyMs: Double
+    let topKRecall: Double
+    let ocrWordAccuracy: Double
+    let revokedAccessDenied: Bool
+    let deletionVerified: Bool
+    let batchLimitEnforced: Bool
+    let recoveredVideoOffsetsMilliseconds: [Int]
+}
+
+private enum MediaLibraryEvalRunner {
+    private actor EvalACL: ScopedDocumentAccess {
+        private var denied = false
+        func deny() { denied = true }
+        func allows(_ documentID: String, operation: ScopedDocumentOperation) async throws -> Bool {
+            !denied
+        }
+    }
+
+    private static func makeTextEmbedder() throws -> ScopedEmbeddingProvider {
+        try ScopedEmbeddingProvider(id: "fake", model: "fixture-model", dimensions: 2) { input, _ in
+            input.lowercased().contains("valve") ? [1.0, 0.0] : [0.0, 1.0]
+        }
+    }
+
+    private static func makeEvalPolicyBundle(key: P256.Signing.PrivateKey) throws -> Data {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        var payload = Data()
+        payload.appendI32(0x46455031); payload.appendI64(1); payload.appendI64(now - 60_000); payload.appendI64(now + 3_600_000)
+        payload.appendI32(2)
+        payload.appendUTF("local"); payload.appendUTF("fake"); payload.appendUTF("fixture-model"); payload.appendI32(0); payload.appendUTF("")
+        payload.appendUTF("second"); payload.appendUTF("img-provider"); payload.appendUTF("img-model"); payload.appendI32(0); payload.appendUTF("")
+        payload.appendIDs(["demo"]); payload.appendIDs(["public"]); payload.appendIDs(["input"]); payload.appendIDs(["output"])
+        payload.appendI32(1); payload.append(0); payload.appendI32(16_384); payload.appendI32(32_768); payload.appendI32(32); payload.appendI64(30_000)
+        payload.appendI32(1); payload.appendI64(100); payload.appendI32(1)
+        let sig = try key.signature(for: payload).derRepresentation
+        var env = Data()
+        env.appendI32(0x46454253); env.appendUTF("authority"); env.appendI32(payload.count); env.append(payload); env.appendI32(sig.count); env.append(sig)
+        return env
+    }
+
+    /// Draw text into a bitmap before embedding it, as a scanner would. OCR uses the rendered PDF page.
+    @MainActor private static func scannedPage(text: String) throws -> CGImage {
+        let bounds = CGRect(x: 0, y: 0, width: 480, height: 144)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let scan = UIGraphicsImageRenderer(bounds: bounds, format: format).image { renderer in
+            renderer.cgContext.setFillColor(UIColor.white.cgColor)
+            renderer.cgContext.fill(bounds)
+            (text as NSString).draw(at: CGPoint(x: 20, y: 42), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 28), .foregroundColor: UIColor.black
+            ])
+        }
+        let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { renderer in
+            renderer.beginPage()
+            scan.draw(in: bounds)
+        }
+        guard let document = PDFDocument(data: pdf), document.pageCount == 1,
+              let page = document.page(at: 0),
+              (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EdgeError.configInvalid
+        }
+        let raster = UIGraphicsImageRenderer(bounds: bounds, format: format).image { renderer in
+            let context = renderer.cgContext
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(bounds)
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            page.draw(with: .mediaBox, to: context)
+        }
+        guard let image = raster.cgImage else { throw EdgeError.configInvalid }
+        return image
+    }
+
+    private static func recognizeText(in image: CGImage) throws -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+    }
+
+    private static func rgb24(_ image: CGImage) throws -> ScopedRGB24Image {
+        let width = image.width, height = image.height
+        let info = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info),
+              let data = context.data else { throw EdgeError.configInvalid }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var rgb = Data(capacity: width * height * 3)
+        for offset in stride(from: 0, to: width * height * 4, by: 4) {
+            rgb.append(pixels[offset])
+            rgb.append(pixels[offset + 1])
+            rgb.append(pixels[offset + 2])
+        }
+        return try ScopedRGB24Image(width: width, height: height, bytes: rgb)
+    }
+
+    private static func rejects(_ expected: EdgeError, _ operation: @Sendable () async throws -> Void) async throws -> Bool {
+        do {
+            try await operation()
+            return false
+        } catch let error as EdgeError where error == expected {
+            return true
+        }
+    }
+
+    private struct IndexResult {
+        let count: Int
+        let indexingMs: Double
+        let reopenMs: Double
+        let recall: Double
+        let videoOffsets: [Int]
+        let deletionVerified: Bool
+        let revokedAccessDenied: Bool
+    }
+
+    private static func evaluateIndex(edge: SignedLocalEdge, image: ScopedImageEmbeddingFeature,
+                                      directory: URL, namespace: String, encryptionKey: Data,
+                                      batch: [ScopedVisualInput], marker: ScopedRGB24Image) async throws -> IndexResult {
+        let acl = EvalACL()
+        func openIndex() async throws -> ScopedDirectVisualIndex {
+            try await ScopedDirectVisualIndex.openPersistent(
+                edge: edge, textRoute: "local", textSpaceID: "eval-space", image: image, access: acl,
+                capacity: 32, directory: directory, namespace: namespace, encryptionKey: encryptionKey, consent: true
+            )
+        }
+
+        let index = try await openIndex()
+        let indexingStart = DispatchTime.now().uptimeNanoseconds
+        try await index.indexBatch(batch, consent: true)
+        let indexingMs = Double(DispatchTime.now().uptimeNanoseconds - indexingStart) / 1_000_000
+        await index.close()
+
+        let reopenStart = DispatchTime.now().uptimeNanoseconds
+        let reopened = try await openIndex()
+        let hits = try await reopened.searchText("valve", consent: true, topK: batch.count, minimumCosine: -1)
+        let reopenMs = Double(DispatchTime.now().uptimeNanoseconds - reopenStart) / 1_000_000
+        let expected: Set<String> = ["img-1", "img-2", "img-3", "vid-1-f0", "vid-1-f1000", "pdf-1"]
+        let recall = ScopedMediaSearchMetrics.recallAtK(expectedIDs: expected, retrievedIDs: hits.map(\.id), k: expected.count)
+        let videoOffsets = hits.prefix(expected.count).compactMap(\.offsetMilliseconds).sorted()
+        guard hits.count == batch.count, recall == 1.0, videoOffsets == [0, 1000] else {
+            throw EdgeError.configInvalid
+        }
+
+        try await reopened.clear()
+        await reopened.close()
+        let afterClear = try await openIndex()
+        let deletionVerified = try await rejects(.configInvalid) {
+            _ = try await afterClear.searchText("valve", consent: true)
+        }
+
+        try await afterClear.indexBatch([ScopedVisualInput(id: "img-1") { marker }], consent: true)
+        await acl.deny()
+        let revokedAccessDenied = try await rejects(.policyDenied) {
+            _ = try await afterClear.searchText("valve", consent: true)
+        }
+        await afterClear.close()
+        guard deletionVerified, revokedAccessDenied else { throw EdgeError.configInvalid }
+
+        return IndexResult(count: hits.count, indexingMs: indexingMs, reopenMs: reopenMs, recall: recall,
+                           videoOffsets: videoOffsets, deletionVerified: deletionVerified, revokedAccessDenied: revokedAccessDenied)
+    }
+
+    @MainActor static func runAll(runID: UUID) async throws -> MediaLibraryEvalReport {
+        let batchPolicy = try ScopedMixedMediaBatchPolicy(maxItems: 16, maxVideoFramesPerClip: 8)
+        let itemLimitEnforced = try await rejects(.resourceLimit) {
+            try batchPolicy.validate(totalItems: 17, videoFrameCount: 4)
+        }
+        let frameLimitEnforced = try await rejects(.resourceLimit) {
+            try batchPolicy.validate(totalItems: 12, videoFrameCount: 9)
+        }
+        guard itemLimitEnforced, frameLimitEnforced else { throw EdgeError.configInvalid }
+
+        let groundTruth = "Valve pressure 42 PSI nominal"
+        let pdfRaster = try scannedPage(text: groundTruth)
+        let ocrAccuracy = ScopedMediaSearchMetrics.ocrWordAccuracy(reference: groundTruth, hypothesis: try recognizeText(in: pdfRaster))
+        guard ocrAccuracy == 1.0 else { throw EdgeError.configInvalid }
+
+        let marker = try ScopedRGB24Image(width: 2, height: 2, bytes: Data(repeating: 12, count: 12))
+        let background = try ScopedRGB24Image(width: 2, height: 2, bytes: Data(repeating: 255, count: 12))
+        let scannedPDF = try rgb24(pdfRaster)
+        var batch = (1...6).map { i in ScopedVisualInput(id: "img-\(i)") { i <= 3 ? marker : background } }
+        let offsets = [0, 1000, 2000, 3000]
+        batch += offsets.map { offset in
+            ScopedVisualInput(id: "vid-1-f\(offset)", offsetMilliseconds: offset) { offset < 2000 ? marker : background }
+        }
+        batch.append(ScopedVisualInput(id: "pdf-1") { scannedPDF })
+        try batchPolicy.validate(totalItems: batch.count, videoFrameCount: offsets.count)
+
+        let manager = FileManager.default
+        let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let app = "media-eval-\(UUID().uuidString)"
+        let directory = support.appendingPathComponent(app, isDirectory: true)
+        let namespace = "eval"
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.federis.edge.\(app)",
+            kSecAttrAccount as String: namespace
+        ]
+        defer {
+            SecItemDelete(query as CFDictionary)
+            // The namespace is unique to this run. Remove its data files and lock sidecars together.
+            try? manager.removeItem(at: directory)
+        }
+
+        let vault = try AppleKeychainVault(applicationNamespace: app)
+        let stores = try await PlatformSecureStores.enroll(directory: directory, namespace: namespace, vault: vault)
+        // The visual index uses its own ephemeral key; only the test's reopen operation reuses it.
+        let visualKey = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let authority = P256.Signing.PrivateKey()
+        let guards = ["input": HostGuard(blocked: "blocked-in"), "output": HostGuard(blocked: "SECRET_DENIED_OUTPUT")]
+        let image = try ScopedImageEmbeddingFeature(
+            route: "second", providerID: "img-provider", modelID: "img-model", purpose: "demo", classification: "public",
+            dimensions: 2, spaceID: "eval-space", guardImage: { _ in true },
+            runtime: { rgb, _ in rgb.bytes.contains { $0 < 128 } ? [1.0, 0.0] : [0.0, 1.0] }
+        )
+        let edge = try await SignedLocalEdge.initializeRouted(
+            bundle: try makeEvalPolicyBundle(key: authority),
+            verifier: try SwiftSignedPolicyVerifier(pinnedKeys: ["authority": authority.publicKey.derRepresentation],
+                                                    state: stores.policy, clock: SystemSwiftPolicyClock()),
+            providers: ["fake": try makeTextEmbedder(), "img-provider": image.provider],
+            defaultRoute: "local",
+            identity: HostIdentity(),
+            resources: HostResources(),
+            guards: guards,
+            audit: stores.audit,
+            configuration: ScopedLocalConfiguration(allowedRoutes: ["local", "second"], purposes: ["demo"], classifications: ["public"])
+        )
+        let result: IndexResult
+        do {
+            result = try await evaluateIndex(edge: edge, image: image, directory: directory, namespace: namespace,
+                                             encryptionKey: visualKey, batch: batch, marker: marker)
+        } catch {
+            await edge.close()
+            throw error
+        }
+        await edge.close()
+
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let model = withUnsafePointer(to: &systemInfo.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+        }
+        return MediaLibraryEvalReport(
+            runID: runID, deviceModel: model, osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            indexedItems: result.count, indexingLatencyMs: result.indexingMs, reopenLatencyMs: result.reopenMs,
+            topKRecall: result.recall, ocrWordAccuracy: ocrAccuracy, revokedAccessDenied: result.revokedAccessDenied,
+            deletionVerified: result.deletionVerified, batchLimitEnforced: itemLimitEnforced && frameLimitEnforced,
+            recoveredVideoOffsetsMilliseconds: result.videoOffsets
+        )
     }
 }

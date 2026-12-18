@@ -6,13 +6,15 @@
  objects = {
   A10000000000000000000001 = {isa = PBXBuildFile; fileRef = A10000000000000000000002; };
   A10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStorageHost.swift; sourceTree = "<group>"; };
+  A10000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaLibraryEvaluation.swift; path = ../FederisEdgeTests/MediaLibraryEvaluation.swift; sourceTree = "<group>"; };
+  A10000000000000000000013 = {isa = PBXBuildFile; fileRef = A10000000000000000000012; };
   A10000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NativeStorageHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
   A10000000000000000000004 = {isa = PBXBuildFile; productRef = A10000000000000000000005; };
   A10000000000000000000005 = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000006; productName = FederisEdge; };
   A10000000000000000000006 = {isa = XCLocalSwiftPackageReference; relativePath = ../..; };
-  A10000000000000000000007 = {isa = PBXGroup; children = (A10000000000000000000002, A10000000000000000000008); sourceTree = "<group>"; };
+  A10000000000000000000007 = {isa = PBXGroup; children = (A10000000000000000000002, A10000000000000000000012, A10000000000000000000008); sourceTree = "<group>"; };
   A10000000000000000000008 = {isa = PBXGroup; children = (A10000000000000000000003); name = Products; sourceTree = "<group>"; };
-  A10000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+  A10000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000013); runOnlyForDeploymentPostprocessing = 0; };
   A1000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
   A1000000000000000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   A1000000000000000000000C = {isa = PBXNativeTarget; buildConfigurationList = A1000000000000000000000E; buildPhases = (A10000000000000000000009, A1000000000000000000000A, A1000000000000000000000B); buildRules = (); dependencies = (); name = NativeStorageHost; packageProductDependencies = (A10000000000000000000005); productName = NativeStorageHost; productReference = A10000000000000000000003; productType = "com.apple.product-type.application"; };
