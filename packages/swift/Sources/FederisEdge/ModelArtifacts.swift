@@ -15,6 +15,14 @@ public struct ScopedModelArtifact: Sendable, Equatable {
               format != .gguf || filename.lowercased().hasSuffix(".gguf") else { throw EdgeError.configInvalid }
         self.repository = repository; self.revision = revision; self.filename = filename; self.sha256 = sha256; self.license = license; self.byteCount = byteCount; self.format = format
     }
+    /// Model identifier used by the signed route for this exact artifact.
+    public var identity: String {
+        let digest = SHA256.hash(data: Data("\(repository)@\(revision)/\(filename)#\(sha256)".utf8))
+        return "hf." + Data(digest).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
     /// Immutable publisher-revision path, never a floating branch or runtime download instruction.
     public var huggingFaceURL: URL { URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(filename)")! }
 }

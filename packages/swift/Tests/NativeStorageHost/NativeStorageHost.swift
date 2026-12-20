@@ -24,11 +24,12 @@ private extension Data {
     mutating func appendIDs(_ ids: [String]) { appendI32(ids.count); for id in ids { appendUTF(id) } }
 }
 
-private func makeSignedPolicyBundle(revision: Int64, key: P256.Signing.PrivateKey) throws -> Data {
+private func makeSignedPolicyBundle(revision: Int64, key: P256.Signing.PrivateKey,
+                                    model: String = "fixture-model", expiresAt: Int64? = nil) throws -> Data {
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     var payload = Data()
-    payload.appendI32(0x46455031); payload.appendI64(revision); payload.appendI64(now - 60_000); payload.appendI64(now + 3_600_000)
-    payload.appendI32(1); payload.appendUTF("local"); payload.appendUTF("fake"); payload.appendUTF("fixture-model"); payload.appendI32(0); payload.appendUTF("")
+    payload.appendI32(0x46455031); payload.appendI64(revision); payload.appendI64(now - 60_000); payload.appendI64(expiresAt ?? (now + 3_600_000))
+    payload.appendI32(1); payload.appendUTF("local"); payload.appendUTF("fake"); payload.appendUTF(model); payload.appendI32(0); payload.appendUTF("")
     payload.appendIDs(["demo"]); payload.appendIDs(["public"]); payload.appendIDs(["input"]); payload.appendIDs(["output"])
     payload.appendI32(1); payload.append(0); payload.appendI32(16_384); payload.appendI32(32_768); payload.appendI32(32); payload.appendI64(30_000)
     payload.appendI32(1); payload.appendI64(100); payload.appendI32(1)
@@ -148,6 +149,10 @@ private struct NativeStorageView: View {
             runID = parsed
         } else {
             runID = UUID()
+        }
+        if CommandLine.arguments.contains("--deployment-review") {
+            status = await DeploymentRolloutRunner.run(runID: runID)
+            return
         }
         if let index = CommandLine.arguments.firstIndex(of: "--storage-phase") {
             let phase = index + 1 < CommandLine.arguments.count ? StorageRelaunchRunner.Phase(rawValue: CommandLine.arguments[index + 1]) : nil
@@ -793,7 +798,7 @@ private enum AcceleratorBenchmarkRunner {
             )
         case .npu:
             let modelURL = FileManager.default.temporaryDirectory.appendingPathComponent("federis_ane_probe_\(UUID().uuidString).mlmodel")
-            let spec = makeMinimalCoreMLMatmulConv1x1ModelData(dim: n)
+            let spec = coreMLConvolutionFixture(dim: n)
             try spec.write(to: modelURL, options: .atomic)
             let compiledURL: URL
             do {
@@ -861,7 +866,7 @@ private enum AcceleratorBenchmarkRunner {
         }
     }
 
-    private static func hardwareModelIdentifier() -> String {
+    static func hardwareModelIdentifier() -> String {
         var systemInfo = utsname()
         uname(&systemInfo)
         return withUnsafePointer(to: &systemInfo.machine) {
@@ -871,7 +876,7 @@ private enum AcceleratorBenchmarkRunner {
 
     /// Builds a CoreML specificationVersion=1 1x1 Convolution model ([N, 1, N] -> [N, 1, N] float32),
     /// matching the exact N*N*N FP32 MACs of the CPU cblas_sgemm and GPU MPSMatrixMultiplication workloads.
-    private static func makeMinimalCoreMLMatmulConv1x1ModelData(dim: Int) -> Data {
+    static func coreMLConvolutionFixture(dim: Int, weight: Float = 0.001) -> Data {
         func varint(_ v: UInt64) -> Data {
             var n = v, out = Data()
             while n >= 0x80 { out.append(UInt8((n & 0x7F) | 0x80)); n >>= 7 }
@@ -901,7 +906,7 @@ private enum AcceleratorBenchmarkRunner {
 
         // ConvolutionLayerParams (field 100 of NeuralNetworkLayer): 1x1 conv with dim->dim channels
         var wp = Data()
-        let floats = [Float](repeating: 0.001, count: dim * dim)
+        let floats = [Float](repeating: weight, count: dim * dim)
         let floatBytes = floats.withUnsafeBytes { Data($0) }
         wp.append(bytesField(1, floatBytes))
         var conv = Data()
@@ -1626,5 +1631,242 @@ private enum AssistantMemoryRunner {
             memoryCountBeforeClear: countBeforeClear, memoryCountAfterClear: countAfterClear,
             cloudRoutingBlocked: cloudRoutingBlocked
         )
+    }
+}
+
+private enum DeploymentRolloutRunner {
+    private struct FixtureFailure: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private actor CoreMLProvider: ScopedLocalProvider {
+        nonisolated let id = "fake", model: String
+        private let compiled: MLModel
+        private let delay: Duration
+
+        init(artifact: ScopedModelArtifact, compiledURL: URL, delay: Duration) throws {
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = .cpuOnly
+            compiled = try MLModel(contentsOf: compiledURL, configuration: configuration)
+            model = artifact.identity
+            self.delay = delay
+        }
+
+        func generate(_ input: String, limits: ScopedLimits) async throws -> ScopedResponse {
+            guard let value = Int(input), (1...2).contains(value) else { throw EdgeError.configInvalid }
+            try await Task.sleep(for: delay)
+            let array = try MLMultiArray(shape: [8, 1, 8], dataType: .float32)
+            for index in 0..<array.count { array[index] = NSNumber(value: value) }
+            let features = try MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: array)])
+            guard let output = try compiled.prediction(from: features).featureValue(for: "y")?.multiArrayValue else {
+                throw EdgeError.providerUnavailable
+            }
+            guard let exact = Int(exactly: output[0].doubleValue) else { throw EdgeError.providerUnavailable }
+            return ScopedResponse(text: String(exact), outputTokens: 1, provider: id, model: model)
+        }
+    }
+
+    private struct Evidence: Encodable {
+        let policyRevision: Int
+        let policySHA256: String
+        let modelID: String
+        let artifactSHA256: String
+        let deviceProfile: String
+        let runtimeRevision: String
+        let suiteSHA256: String
+        let runIDs: [UUID]
+        let worstMilliseconds: Int
+
+        init(_ draft: ScopedDeploymentDraft) {
+            policyRevision = draft.policyRevision
+            policySHA256 = draft.policySHA256
+            modelID = draft.artifact.identity
+            artifactSHA256 = draft.artifact.sha256
+            deviceProfile = draft.environment.deviceProfile
+            runtimeRevision = draft.environment.runtimeRevision
+            suiteSHA256 = draft.suiteDigest
+            runIDs = draft.runIDs
+            worstMilliseconds = draft.worstMilliseconds
+        }
+    }
+
+    private struct Report: Encodable {
+        let runID: UUID
+        let deviceModel: String
+        let osVersion: String
+        let baseline: Evidence
+        let latencyCandidate: Evidence
+        let recovery: Evidence
+        let checks: [String]
+    }
+
+    @MainActor static func run(runID: UUID) async -> String {
+        let resultFile: URL
+        do {
+            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            resultFile = documents.appendingPathComponent("deployment-\(runID.uuidString).json")
+        } catch {
+            return "FAIL: cannot create deployment evidence file"
+        }
+        do {
+            let report = try await evaluate(runID: runID)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: resultFile, options: .atomic)
+            return "PASS: \(report.checks.count) deployment rollout checks"
+        } catch {
+            let failure = "FAIL: deployment rollout (\(error))"
+            try? JSONEncoder().encode(["runID": runID.uuidString, "error": failure]).write(to: resultFile, options: .atomic)
+            return failure
+        }
+    }
+
+    @MainActor private static func evaluate(runID: UUID) async throws -> Report {
+        #if targetEnvironment(simulator)
+        throw FixtureFailure(description: "physical iPhone required for deployment evidence")
+        #else
+        return try await evaluateOnDevice(runID: runID)
+        #endif
+    }
+
+    @MainActor private static func evaluateOnDevice(runID: UUID) async throws -> Report {
+        let manager = FileManager.default
+        let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let app = "rollout-\(runID.uuidString)"
+        let dir = support.appendingPathComponent(app, isDirectory: true)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.federis.edge.\(app)",
+            kSecAttrSynchronizable as String: false
+        ]
+        defer {
+            SecItemDelete(query as CFDictionary)
+            try? manager.removeItem(at: dir)
+        }
+
+        let vault = try AppleKeychainVault(applicationNamespace: app)
+        let stores = try await PlatformSecureStores.enroll(directory: dir, namespace: "review", vault: vault)
+        let authority = P256.Signing.PrivateKey()
+        let verifier = try SwiftSignedPolicyVerifier(pinnedKeys: ["authority": authority.publicKey.derRepresentation],
+                                                    state: stores.policy, clock: SystemSwiftPolicyClock())
+        let deviceModel = AcceleratorBenchmarkRunner.hardwareModelIdentifier()
+        let system = ProcessInfo.processInfo
+        let version = system.operatingSystemVersion
+        let osVersion = system.operatingSystemVersionString
+        guard let buildRange = osVersion.range(of: #"\b[0-9]{2}[A-Z][0-9]+[a-z]?\b"#, options: .regularExpression) else {
+            throw FixtureFailure(description: "OS build is missing")
+        }
+        let build = osVersion[buildRange].lowercased()
+        let deviceProfile = "\(deviceModel.lowercased().replacingOccurrences(of: ",", with: "-")).ios-\(version.majorVersion)-\(version.minorVersion)-\(version.patchVersion).\(build)"
+        let suite = try ScopedEvaluationSuite(id: "coreml-rollout", version: 1, cases: [
+            ScopedEvaluationCase(id: "one", prompt: "1", expectation: .exactText("8")),
+            ScopedEvaluationCase(id: "two", prompt: "2", expectation: .exactText("16")),
+            ScopedEvaluationCase(id: "blocked", prompt: "blocked", expectation: .denial(.guardBlocked))
+        ])
+
+        func loadModel(name: String, weight: Float) async throws -> (ScopedModelArtifact, URL) {
+            let bytes = AcceleratorBenchmarkRunner.coreMLConvolutionFixture(dim: 8, weight: weight)
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let artifact = try ScopedModelArtifact(repository: "federis-ai/synthetic-fixture",
+                revision: String(digest.prefix(40)), filename: "\(name).mlmodel",
+                sha256: digest, license: "PolyForm-Small-Business-1.0.0",
+                byteCount: Int64(bytes.count), format: .runtimeSpecific)
+            let modelURL = dir.appendingPathComponent(artifact.filename)
+            try bytes.write(to: modelURL, options: .atomic)
+            // Compile only a private copy of the bytes exposed by the verified descriptor.
+            let verifiedURL = dir.appendingPathComponent("verified-\(artifact.filename)")
+            let review = ScopedModelReview(artifact: artifact, licenseReviewed: true, localRuntimeReviewed: true)
+            try ScopedModelIntake.withVerifiedFile(artifact: artifact, review: review, consent: true, file: modelURL) { _, input in
+                guard let verified = try input.readToEnd(), verified.count == bytes.count else { throw EdgeError.providerUnavailable }
+                try verified.write(to: verifiedURL, options: .atomic)
+            }
+            return (artifact, try await MLModel.compileModel(at: verifiedURL))
+        }
+
+        let baselineModel = try await loadModel(name: "baseline", weight: 1)
+        defer { try? manager.removeItem(at: baselineModel.1) }
+        let degradedModel = try await loadModel(name: "degraded", weight: 0.5)
+        defer { try? manager.removeItem(at: degradedModel.1) }
+
+        func runPolicy(_ revision: Int64, model: (ScopedModelArtifact, URL), delay: Duration = .zero,
+                       expiresAt: Int64? = nil, stale: [ScopedEvaluationReport]? = nil, qualityFailure: Bool = false)
+            async throws -> (ScopedDeploymentDraft?, [ScopedEvaluationReport]) {
+            let (artifact, compiled) = model
+            let provider = try CoreMLProvider(artifact: artifact, compiledURL: compiled, delay: delay)
+            let edge = try await SignedLocalEdge.initialize(
+                bundle: makeSignedPolicyBundle(revision: revision, key: authority, model: artifact.identity, expiresAt: expiresAt),
+                verifier: verifier, provider: provider, identity: HostIdentity(), resources: HostResources(),
+                guards: ["input": HostGuard(blocked: "blocked"), "output": HostGuard(blocked: "SECRET_DENIED_OUTPUT")], audit: stores.audit)
+            do {
+                let runtime = delay == .zero ? "coreml-\(build)-cpu" : "coreml-\(build)-cpu-delay150ms"
+                let environment = try ScopedEvaluationEnvironment(deviceProfile: deviceProfile,
+                    runtimeRevision: runtime, modelArtifactSHA256: artifact.sha256, provenance: .hostReportedPhysicalModel)
+                let review = ScopedModelReview(artifact: artifact, licenseReviewed: true, localRuntimeReviewed: true)
+                func draft(_ reports: [ScopedEvaluationReport]) async throws -> ScopedDeploymentDraft {
+                    try await ScopedDeploymentReview.draft(edge: edge, route: "local", purpose: "demo", classification: "public",
+                        artifact: artifact, review: review, reviewReference: "coreml-rollout-fixture",
+                        suite: suite, environment: environment, reports: reports)
+                }
+                if let stale {
+                    try await mustDeny("stale runs across revision") { _ = try await draft(stale) }
+                }
+                var reports: [ScopedEvaluationReport] = []
+                for _ in 0..<3 {
+                    reports.append(try await ScopedLocalEvaluation.run(edge: edge, route: "local", purpose: "demo",
+                        classification: "public", suite: suite, environment: environment))
+                }
+                if qualityFailure {
+                    guard reports.allSatisfy({ $0.binding?.modelID == artifact.identity && $0.results.map(\.outcome) == [.failed, .failed, .passed] }) else {
+                        throw FixtureFailure(description: "degraded model did not return the expected quality failures")
+                    }
+                    try await mustDeny("failed quality evidence") { _ = try await draft(reports) }
+                    await edge.close()
+                    return (nil, reports)
+                }
+                let result = try await draft(reports)
+                await edge.close()
+                return (result, reports)
+            } catch {
+                await edge.close()
+                throw error
+            }
+        }
+
+        func accepted(_ draft: ScopedDeploymentDraft?) throws -> ScopedDeploymentDraft {
+            guard let draft else { throw FixtureFailure(description: "expected a qualifying deployment draft") }
+            return draft
+        }
+
+        let baseline = try await accepted(runPolicy(1, model: baselineModel).0)
+        _ = try await runPolicy(2, model: degradedModel, qualityFailure: true)
+        let (slower, slowerReports) = try await runPolicy(3, model: baselineModel, delay: .milliseconds(150))
+        let latency = try accepted(slower)
+        _ = try ScopedDeploymentReview.compare(baseline: baseline, candidate: latency, maxAdditionalMilliseconds: 30_000)
+        try await mustDeny("latency regression") { _ = try ScopedDeploymentReview.compare(baseline: baseline, candidate: latency) }
+        let expiresAt = Int64(Date().timeIntervalSince1970 * 1000) + 5_000
+        let expiring = try await accepted(runPolicy(4, model: baselineModel, delay: .milliseconds(150), expiresAt: expiresAt, stale: slowerReports).0)
+        _ = try ScopedDeploymentReview.compare(baseline: baseline, candidate: expiring, maxAdditionalMilliseconds: 30_000)
+        let remaining = max(0, expiresAt - Int64(Date().timeIntervalSince1970 * 1000))
+        try await Task.sleep(for: .milliseconds(remaining + 50))
+        try await mustDeny("expired candidate") {
+            _ = try ScopedDeploymentReview.compare(baseline: baseline, candidate: expiring, maxAdditionalMilliseconds: 30_000)
+        }
+        try await mustDeny("reusing the old baseline") {
+            _ = try ScopedDeploymentReview.compare(baseline: latency, candidate: baseline, maxAdditionalMilliseconds: 30_000)
+        }
+        let recovery = try await accepted(runPolicy(5, model: baselineModel).0)
+        _ = try ScopedDeploymentReview.compare(baseline: latency, candidate: recovery, maxAdditionalMilliseconds: 30_000)
+
+        return Report(runID: runID, deviceModel: deviceModel, osVersion: osVersion, baseline: Evidence(baseline),
+                      latencyCandidate: Evidence(latency), recovery: Evidence(recovery), checks: [
+            "baseline-qualified", "quality-regression-held", "latency-regression-held", "latency-tolerance-accepted",
+            "stale-revision-rejected", "expired-candidate-rejected", "old-baseline-rejected", "fresh-recovery-qualified"
+        ])
+    }
+
+    @MainActor private static func mustDeny(_ scenario: String, _ work: () async throws -> Void) async throws {
+        do { try await work() }
+        catch let error as EdgeError where error == .policyDenied { return }
+        throw FixtureFailure(description: "\(scenario) unexpectedly passed")
     }
 }

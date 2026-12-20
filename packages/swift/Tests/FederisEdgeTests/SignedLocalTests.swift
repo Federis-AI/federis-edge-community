@@ -582,9 +582,14 @@ func emitSwiftAuditFixture() async throws {
         count += 1; print("PASS Swift governed metadata-only evaluation and bounded incomplete evidence")
     }
     do {
-        let f = SignedFixture(); defer { f.cleanup() }; let p = ScopedFake(), edge = try await f.open(f.bundle(), provider: p, audit: f.store(limit: 128))
+        let f = SignedFixture(); defer { f.cleanup() }
         let suite = try ScopedEvaluationSuite(id: "review-suite", version: 1, cases: [ScopedEvaluationCase(id: "one", prompt: "synthetic", expectation: .exactText("approved"))])
         let sha = String(repeating: "a", count: 64), artifact = try ScopedModelArtifact(repository: "fixture/model", revision: String(repeating: "b", count: 40), filename: "model.gguf", sha256: sha, license: "MIT", byteCount: 24, format: .gguf)
+        assertEqual(artifact.identity, "hf.8Uod8s8y6tHNJvvd-f1m_O2KyQO59mKToE7Ud_tjGOw")
+        func rolloutBundle(_ revision: Int64) throws -> Data {
+            try envelope(policy(revision: revision, issued: f.now - 100, expiry: f.now + 60_000, model: artifact.identity), f.signing)
+        }
+        let edge = try await f.open(rolloutBundle(1), provider: ScopedFake(model: artifact.identity), audit: f.store(limit: 128))
         let review = ScopedModelReview(artifact: artifact, licenseReviewed: true, localRuntimeReviewed: true)
         // Synthetic test of the host-reported evidence contract, NOT physical inference evidence.
         let env = try ScopedEvaluationEnvironment(deviceProfile: "fixture", runtimeRevision: "runtime", modelArtifactSHA256: sha, provenance: .hostReportedPhysicalModel)
@@ -593,7 +598,15 @@ func emitSwiftAuditFixture() async throws {
         assertEqual(try ScopedEvaluationComparison.recommend([a,b], maxCompletionMilliseconds: 30_000).first?.artifactSHA256, sha)
         func draft(_ reports: [ScopedEvaluationReport]) async throws -> ScopedDeploymentDraft { try await ScopedDeploymentReview.draft(edge: edge, route: "local", purpose: "demo", classification: "public", artifact: artifact, review: review, reviewReference: "fixture-review", suite: suite, environment: env, reports: reports) }
         await denied(.policyDenied) { _ = try await draft([a,a]) }
-        let before = try await draft([a,b]); try await edge.updatePolicy(f.bundle(revision: 2))
+        let wrongArtifact = try ScopedModelArtifact(repository: "fixture/other", revision: artifact.revision,
+                                                    filename: artifact.filename, sha256: sha, license: artifact.license,
+                                                    byteCount: artifact.byteCount, format: .gguf)
+        let wrongReview = ScopedModelReview(artifact: wrongArtifact, licenseReviewed: true, localRuntimeReviewed: true)
+        await denied(.policyDenied) {
+            _ = try await ScopedDeploymentReview.draft(edge: edge, route: "local", purpose: "demo", classification: "public",
+                artifact: wrongArtifact, review: wrongReview, reviewReference: "fixture-review", suite: suite, environment: env, reports: [a, b])
+        }
+        let before = try await draft([a,b]); try await edge.updatePolicy(rolloutBundle(2))
         await denied(.policyDenied) { _ = try await draft([a,b]) }
         let c = try await run(), d = try await run(), after = try await draft([c,d]); assertEqual(after.policyRevision, 2)
         assertEqual(try ScopedDeploymentReview.compare(baseline: before, candidate: after, maxAdditionalMilliseconds: 30_000).policyRevision, 2)
